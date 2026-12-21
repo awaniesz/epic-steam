@@ -48,6 +48,7 @@ export default function App() {
   const [editingGame, setEditingGame] = useState(null);
   const [toast, setToast] = useState(null);
   const [isEnriching, setIsEnriching] = useState(false);
+  const [missedEnrichIds, setMissedEnrichIds] = useState(() => new Set());
 
   useEffect(() => {
     saveStoredGames(games);
@@ -131,13 +132,24 @@ useEffect(() => {
     [games]
   );
 
-  const missingGenreSteamGames = useMemo(
-    () =>
-      games.filter(
-        (g) => g.steam?.appid && (!g.genres || g.genres.length === 0)
-      ),
-    [games]
-  );
+  const enrichableGames = useMemo(() => {
+    // Prioritaskan game Epic-only yang belum punya cover
+    const epicMissingCover = games.filter(
+      (g) =>
+        !g.steam?.appid &&
+        g.platforms.includes('epic') &&
+        !g.headerImage &&
+        !missedEnrichIds.has(g.id)
+    );
+    // Lanjutkan game Steam yang belum punya genre/tahun/cover
+    const steamMissingMeta = games.filter(
+      (g) =>
+        g.steam?.appid &&
+        (!g.genres || g.genres.length === 0 || !g.headerImage) &&
+        !missedEnrichIds.has(g.id)
+    );
+    return [...epicMissingCover, ...steamMissingMeta];
+  }, [games, missedEnrichIds]);
 
   const filteredAndSorted = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -272,46 +284,135 @@ useEffect(() => {
     setGames([]);
     showToast('Seluruh data library dikosongkan.');
     setActiveModal(null);
+    setMissedEnrichIds(new Set());
   };
 
   const handleEnrichGenres = async () => {
-    const batch = missingGenreSteamGames.slice(0, 12);
+    const batch = enrichableGames.slice(0, 12);
     if (batch.length === 0) return;
+
+    const epicBatch = batch.filter((g) => !g.steam?.appid);
+    const steamBatch = batch.filter((g) => g.steam?.appid);
 
     setIsEnriching(true);
     try {
-      const response = await fetch('/api/steam-details', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ appids: batch.map((g) => g.steam.appid) }),
-      });
+      const epicFoundById = new Map();
+      const newlyMissed = [];
 
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || 'Gagal mengambil metadata Steam Store.');
+      // 1) Cari appid & fallback headerImage untuk game Epic-only
+      if (epicBatch.length > 0) {
+        const searchRes = await fetch('/api/steam-search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ titles: epicBatch.map((g) => g.title) }),
+        });
+        const searchData = await searchRes.json().catch(() => ({}));
+        if (!searchRes.ok) {
+          throw new Error(searchData.error || 'Gagal mencari game Epic di Steam Store.');
+        }
+
+        const matches = searchData.matches || {};
+        for (const game of epicBatch) {
+          const match = matches[game.title.trim()];
+          if (match?.appid) {
+            epicFoundById.set(game.id, match);
+          } else {
+            newlyMissed.push(game.id);
+          }
+        }
       }
 
-      const details = data.details || {};
-      let updatedCount = 0;
+      // 2) Ambil genre, tahun rilis, & header_image resmi lewat /api/steam-details
+      const detailAppids = [
+        ...new Set([
+          ...steamBatch.map((g) => g.steam.appid),
+          ...[...epicFoundById.values()].map((m) => m.appid),
+        ]),
+      ].slice(0, 12);
 
-      setGames((prev) =>
-        prev.map((g) => {
-          const info = g.steam?.appid ? details[String(g.steam.appid)] : null;
-          if (!info) return g;
-          updatedCount += 1;
-          return {
-            ...g,
-            genres: normalizeGenres([...(g.genres || []), ...(info.genres || [])]),
-            releaseYear: g.releaseYear || info.releaseYear || null,
-            headerImage: g.headerImage || info.headerImage || '',
-            updatedAt: new Date().toISOString(),
-          };
-        })
-      );
+      let details = {};
+      let detailsFailed = false;
 
-      showToast(`Metadata genre & tahun diperbarui untuk ${updatedCount} game Steam.`, 'success');
+      if (detailAppids.length > 0) {
+        try {
+          const detailRes = await fetch('/api/steam-details', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ appids: detailAppids }),
+          });
+          const detailData = await detailRes.json().catch(() => ({}));
+          if (detailRes.ok) {
+            details = detailData.details || {};
+          } else {
+            detailsFailed = true;
+          }
+        } catch {
+          detailsFailed = true;
+        }
+      }
+
+      // 3) Terapkan patch tanpa mengubah platforms atau g.steam milik game Epic
+      const updatesById = new Map();
+      const nowIso = new Date().toISOString();
+
+      for (const game of epicBatch) {
+        const found = epicFoundById.get(game.id);
+        if (!found) continue;
+        const info = details[String(found.appid)];
+        updatesById.set(game.id, {
+          headerImage: game.headerImage || info?.headerImage || found.headerImage || '',
+          genres: info?.genres?.length
+            ? normalizeGenres([...(game.genres || []), ...info.genres])
+            : game.genres || [],
+          releaseYear: game.releaseYear || info?.releaseYear || null,
+          updatedAt: nowIso,
+        });
+      }
+
+      for (const game of steamBatch) {
+        const info = details[String(game.steam.appid)];
+        if (!info) {
+          if (!detailsFailed) newlyMissed.push(game.id);
+          continue;
+        }
+        updatesById.set(game.id, {
+          headerImage: game.headerImage || info.headerImage || '',
+          genres: normalizeGenres([...(game.genres || []), ...(info.genres || [])]),
+          releaseYear: game.releaseYear || info.releaseYear || null,
+          updatedAt: nowIso,
+        });
+      }
+
+      if (updatesById.size > 0) {
+        setGames((prev) =>
+          prev.map((g) => {
+            const patch = updatesById.get(g.id);
+            return patch ? { ...g, ...patch } : g;
+          })
+        );
+      }
+
+      if (newlyMissed.length > 0) {
+        setMissedEnrichIds((prev) => {
+          const next = new Set(prev);
+          newlyMissed.forEach((id) => next.add(id));
+          return next;
+        });
+      }
+
+      if (epicBatch.length === 0 && detailsFailed) {
+        showToast('Gagal mengambil metadata dari Steam Store.', 'error');
+      } else {
+        const missText =
+          newlyMissed.length > 0 ? ` (${newlyMissed.length} belum cocok di Steam)` : '';
+        const detailWarn = detailsFailed ? ' — detail genre sementara gagal.' : '.';
+        showToast(
+          `Cover & metadata diperbarui untuk ${updatesById.size} game${missText}${detailWarn}`,
+          updatesById.size > 0 ? 'success' : 'info'
+        );
+      }
     } catch (err) {
-      showToast(err.message || 'Gagal mengambil genre dari Steam Store.', 'error');
+      showToast(err.message || 'Gagal mengambil cover & metadata.', 'error');
     } finally {
       setIsEnriching(false);
     }
@@ -364,6 +465,7 @@ useEffect(() => {
           filteredCount={filteredAndSorted.length}
           totalCount={games.length}
           onResetFilters={resetFilters}
+          missingGenreSteamCount={enrichableGames.length}
         />
 
         {viewMode === 'table' ? (

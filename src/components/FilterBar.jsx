@@ -85,11 +85,11 @@ export default function FilterBar({
             className="btn btn-secondary btn-sm"
             onClick={onEnrichGenres}
             disabled={isEnriching}
-            title="Ambil genre & tahun rilis otomatis dari Steam Store API untuk game Steam yang belum lengkap"
+            title="Cari cover, genre, & tahun rilis otomatis dari Steam Store untuk game Epic/Steam yang belum lengkap"
           >
             <IconRefresh />
             <span>
-              {isEnriching ? 'Mengambil...' : `Ambil Genre (${missingGenreSteamCount})`}
+              {isEnriching ? 'Mengambil...' : `Lengkapi Cover & Genre (${missingGenreSteamCount})`}
             </span>
           </button>
         )}

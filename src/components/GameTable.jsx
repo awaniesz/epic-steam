@@ -1,6 +1,7 @@
 import { STATUS_OPTIONS } from '../utils/dedup.js';
 import { formatLastPlayed, formatPlaytimeHours } from '../utils/format.js';
 import { IconEdit, IconEpic, IconSteam, IconTrash } from './Icons.jsx';
+import { useEffect, useState } from 'react';
 
 const COLUMNS = [
   { key: 'title', label: 'Judul Game' },
@@ -12,6 +13,34 @@ const COLUMNS = [
   { key: 'rating', label: 'Rating', align: 'center' },
   { key: 'lastPlayed', label: 'Terakhir Main' },
 ];
+
+// Letakkan di atas export default function GameTable
+function GameThumb({ src, title }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) {
+    return (
+      <div className="thumb thumb-placeholder" aria-hidden="true">
+        {title.slice(0, 2).toUpperCase()}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt=""
+      className="thumb"
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
+} 
 
 export default function GameTable({
   games,
@@ -66,21 +95,7 @@ export default function GameTable({
               <tr key={game.id}>
                 <td className="cell-title">
                   <div className="title-block">
-                    {game.headerImage ? (
-                      <img
-                        src={game.headerImage}
-                        alt=""
-                        className="thumb"
-                        loading="lazy"
-                        onError={(e) => {
-                          e.currentTarget.style.display = 'none';
-                        }}
-                      />
-                    ) : (
-                      <div className="thumb thumb-placeholder" aria-hidden="true">
-                        {game.title.slice(0, 2).toUpperCase()}
-                      </div>
-                    )}
+                  <GameThumb src={game.headerImage} title={game.title} />
                     <div className="title-text">
                       <span className="game-name">{game.title}</span>
                       {game.notes && <span className="game-note">{game.notes}</span>}
