@@ -50,6 +50,21 @@ export default function App() {
   const [isEnriching, setIsEnriching] = useState(false);
   const [missedEnrichIds, setMissedEnrichIds] = useState(() => new Set());
 
+  const matches = searchData.matches || {};
+const matchesLower = new Map(
+  Object.entries(matches).map(([k, v]) => [k.trim().toLowerCase(), v])
+);
+
+for (const game of epicBatch) {
+  const rawKey = game.title.trim();
+  const match = matches[rawKey] ?? matchesLower.get(rawKey.toLowerCase());
+  if (match?.appid || match?.headerImage) {
+    epicFoundById.set(game.id, match);
+  } else {
+    newlyMissed.push(game.id);
+  }
+}
+
   useEffect(() => {
     saveStoredGames(games);
   }, [games]);
