@@ -1,0 +1,405 @@
+import { useEffect, useMemo, useState } from 'react';
+import AddEditGameModal from './components/AddEditGameModal.jsx';
+import DataModal from './components/DataModal.jsx';
+import DuplicatesModal from './components/DuplicatesModal.jsx';
+import EpicImportModal from './components/EpicImportModal.jsx';
+import FilterBar from './components/FilterBar.jsx';
+import GameCardGrid from './components/GameCardGrid.jsx';
+import GameTable from './components/GameTable.jsx';
+import HeaderBar from './components/HeaderBar.jsx';
+import StatsCards from './components/StatsCards.jsx';
+import SteamSyncModal from './components/SteamSyncModal.jsx';
+import { SAMPLE_LIBRARY } from './data/sampleLibrary.js';
+import {
+  findPotentialDuplicates,
+  mergeIntoLibrary,
+  mergeTwoRecords,
+  normalizeGenres,
+  splitCrossStoreRecord,
+} from './utils/dedup.js';
+import { exportLibraryToCsv, exportLibraryToJson } from './utils/exportImport.js';
+import { sortGames } from './utils/format.js';
+import {
+  clearStoredLibrary,
+  loadSettings,
+  loadStoredGames,
+  saveSettings,
+  saveStoredGames,
+} from './utils/storage.js';
+
+export default function App() {
+  const [games, setGames] = useState(() => {
+    const stored = loadStoredGames();
+    return stored && stored.length >= 0 ? stored : SAMPLE_LIBRARY;
+  });
+
+  const [settings, setSettings] = useState(() => loadSettings());
+
+  const [search, setSearch] = useState('');
+  const [platformFilter, setPlatformFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [genreFilter, setGenreFilter] = useState('all');
+  const [sortKey, setSortKey] = useState('title');
+  const [sortDir, setSortDir] = useState('asc');
+  const [viewMode, setViewMode] = useState('table');
+
+  const [activeModal, setActiveModal] = useState(null); // 'steam'|'epic'|'add'|'edit'|'dup'|'data'
+  const [editingGame, setEditingGame] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [isEnriching, setIsEnriching] = useState(false);
+
+  useEffect(() => {
+    saveStoredGames(games);
+  }, [games]);
+
+  useEffect(() => {
+    saveSettings(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const showToast = (text, kind = 'info') => setToast({ text, kind });
+
+  const allGenres = useMemo(() => {
+    const set = new Set();
+    games.forEach((g) => (g.genres || []).forEach((genre) => set.add(genre)));
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [games]);
+
+  const duplicateCandidates = useMemo(
+    () => findPotentialDuplicates(games, 0.78),
+    [games]
+  );
+
+  const missingGenreSteamGames = useMemo(
+    () =>
+      games.filter(
+        (g) => g.steam?.appid && (!g.genres || g.genres.length === 0)
+      ),
+    [games]
+  );
+
+  const filteredAndSorted = useMemo(() => {
+    const q = search.trim().toLowerCase();
+
+    const filtered = games.filter((g) => {
+      if (platformFilter === 'both') {
+        if (!(g.platforms.includes('steam') && g.platforms.includes('epic'))) return false;
+      } else if (platformFilter === 'steam') {
+        if (!g.platforms.includes('steam')) return false;
+      } else if (platformFilter === 'steam-only') {
+        if (!(g.platforms.includes('steam') && !g.platforms.includes('epic'))) return false;
+      } else if (platformFilter === 'epic') {
+        if (!g.platforms.includes('epic')) return false;
+      } else if (platformFilter === 'epic-only') {
+        if (!(g.platforms.includes('epic') && !g.platforms.includes('steam'))) return false;
+      }
+
+      if (statusFilter !== 'all' && g.status !== statusFilter) return false;
+
+      if (genreFilter === '__none__') {
+        if (g.genres && g.genres.length > 0) return false;
+      } else if (genreFilter !== 'all') {
+        if (!(g.genres || []).includes(genreFilter)) return false;
+      }
+
+      if (q) {
+        const haystack = [
+          g.title,
+          g.normalizedKey,
+          g.notes,
+          ...(g.genres || []),
+          g.steam?.appid ? String(g.steam.appid) : '',
+          g.epic?.appName || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+
+      return true;
+    });
+
+    return sortGames(filtered, sortKey, sortDir);
+  }, [games, search, platformFilter, statusFilter, genreFilter, sortKey, sortDir]);
+
+  const handleSort = (colKey) => {
+    if (sortKey === colKey) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(colKey);
+      setSortDir(colKey === 'playtime' || colKey === 'rating' || colKey === 'year' || colKey === 'lastPlayed' ? 'desc' : 'asc');
+    }
+  };
+
+  const handleImportBatch = (incomingList, sourceLabel) => {
+    setGames((prev) => {
+      const { games: merged, stats } = mergeIntoLibrary(prev, incomingList);
+      showToast(
+        `${sourceLabel}: +${stats.added} baru, ${stats.mergedCrossStore} digabung lintas store, ${stats.updated} diperbarui.`,
+        'success'
+      );
+      return merged;
+    });
+  };
+
+  const handleStatusChange = (id, status) => {
+    setGames((prev) =>
+      prev.map((g) =>
+        g.id === id ? { ...g, status, updatedAt: new Date().toISOString() } : g
+      )
+    );
+  };
+
+  const handleSaveGame = (record, isEdit) => {
+    if (isEdit) {
+      setGames((prev) => prev.map((g) => (g.id === record.id ? record : g)));
+      showToast(`"${record.title}" berhasil diperbarui.`, 'success');
+    } else {
+      handleImportBatch([record], 'Tambah Manual');
+    }
+  };
+
+  const handleDeleteGame = (game) => {
+    if (!window.confirm(`Hapus "${game.title}" dari library?`)) return;
+    setGames((prev) => prev.filter((g) => g.id !== game.id));
+    showToast(`"${game.title}" dihapus.`);
+  };
+
+  const handleSplitGame = (game) => {
+    if (!window.confirm(`Pisahkan "${game.title}" menjadi entri Steam dan Epic terpisah?`)) {
+      return;
+    }
+    const [steamRec, epicRec] = splitCrossStoreRecord(game);
+    setGames((prev) => {
+      const without = prev.filter((g) => g.id !== game.id);
+      return [...without, steamRec, epicRec];
+    });
+    showToast(`"${game.title}" dipisahkan menjadi dua entri.`);
+  };
+
+  const handleMergePair = (idA, idB) => {
+    setGames((prev) => {
+      const a = prev.find((g) => g.id === idA);
+      const b = prev.find((g) => g.id === idB);
+      if (!a || !b) return prev;
+      const merged = mergeTwoRecords(a, b);
+      showToast(`"${a.title}" & "${b.title}" digabung menjadi "${merged.title}".`, 'success');
+      return prev.filter((g) => g.id !== idB).map((g) => (g.id === idA ? merged : g));
+    });
+  };
+
+  const handleRestoreJson = (restoredGames, mode) => {
+    if (mode === 'replace') {
+      setGames(restoredGames);
+      showToast(`Library diganti dengan ${restoredGames.length} game dari backup.`, 'success');
+    } else {
+      handleImportBatch(restoredGames, 'Restore JSON');
+    }
+  };
+
+  const handleLoadSample = () => {
+    if (games.length > 0 && !window.confirm('Gabungkan data contoh ke library saat ini?')) return;
+    handleImportBatch(SAMPLE_LIBRARY, 'Data Contoh');
+    setActiveModal(null);
+  };
+
+  const handleClearAll = () => {
+    if (!window.confirm('Kosongkan seluruh library di browser ini? Pastikan sudah backup JSON terlebih dahulu.')) {
+      return;
+    }
+    clearStoredLibrary();
+    setGames([]);
+    showToast('Seluruh data library dikosongkan.');
+    setActiveModal(null);
+  };
+
+  const handleEnrichGenres = async () => {
+    const batch = missingGenreSteamGames.slice(0, 12);
+    if (batch.length === 0) return;
+
+    setIsEnriching(true);
+    try {
+      const response = await fetch('/api/steam-details', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appids: batch.map((g) => g.steam.appid) }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || 'Gagal mengambil metadata Steam Store.');
+      }
+
+      const details = data.details || {};
+      let updatedCount = 0;
+
+      setGames((prev) =>
+        prev.map((g) => {
+          const info = g.steam?.appid ? details[String(g.steam.appid)] : null;
+          if (!info) return g;
+          updatedCount += 1;
+          return {
+            ...g,
+            genres: normalizeGenres([...(g.genres || []), ...(info.genres || [])]),
+            releaseYear: g.releaseYear || info.releaseYear || null,
+            headerImage: g.headerImage || info.headerImage || '',
+            updatedAt: new Date().toISOString(),
+          };
+        })
+      );
+
+      showToast(`Metadata genre & tahun diperbarui untuk ${updatedCount} game Steam.`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Gagal mengambil genre dari Steam Store.', 'error');
+    } finally {
+      setIsEnriching(false);
+    }
+  };
+
+  const resetFilters = () => {
+    setSearch('');
+    setPlatformFilter('all');
+    setStatusFilter('all');
+    setGenreFilter('all');
+  };
+
+  return (
+    <div className="app-shell">
+      <HeaderBar
+        totalCount={games.length}
+        duplicateCount={duplicateCandidates.length}
+        onOpenSteam={() => setActiveModal('steam')}
+        onOpenEpic={() => setActiveModal('epic')}
+        onOpenAdd={() => {
+          setEditingGame(null);
+          setActiveModal('add');
+        }}
+        onOpenDuplicates={() => setActiveModal('dup')}
+        onOpenData={() => setActiveModal('data')}
+        onExportCsv={() => {
+          exportLibraryToCsv(filteredAndSorted);
+          showToast(`Ekspor CSV selesai (${filteredAndSorted.length} baris).`, 'success');
+        }}
+      />
+
+      <main className="main-content">
+        <StatsCards games={games} />
+
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          platformFilter={platformFilter}
+          onPlatformChange={setPlatformFilter}
+          statusFilter={statusFilter}
+          onStatusChange={setStatusFilter}
+          genreFilter={genreFilter}
+          onGenreChange={setGenreFilter}
+          genres={allGenres}
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
+          onEnrichGenres={handleEnrichGenres}
+          isEnriching={isEnriching}
+          missingGenreSteamCount={missingGenreSteamGames.length}
+          filteredCount={filteredAndSorted.length}
+          totalCount={games.length}
+          onResetFilters={resetFilters}
+        />
+
+        {viewMode === 'table' ? (
+          <GameTable
+            games={filteredAndSorted}
+            sortKey={sortKey}
+            sortDir={sortDir}
+            onSort={handleSort}
+            onStatusChange={handleStatusChange}
+            onEdit={(game) => {
+              setEditingGame(game);
+              setActiveModal('edit');
+            }}
+            onDelete={handleDeleteGame}
+            onSplit={handleSplitGame}
+          />
+        ) : (
+          <GameCardGrid
+            games={filteredAndSorted}
+            onStatusChange={handleStatusChange}
+            onEdit={(game) => {
+              setEditingGame(game);
+              setActiveModal('edit');
+            }}
+            onDelete={handleDeleteGame}
+          />
+        )}
+      </main>
+
+      <footer className="app-footer">
+        <span>Data disimpan lokal di browser (localStorage).</span>
+        <span>Gunakan tombol Data untuk backup JSON atau ekspor CSV kapan saja.</span>
+      </footer>
+
+      {toast && (
+        <div className={`toast toast-${toast.kind}`} role="status">
+          {toast.text}
+        </div>
+      )}
+
+      {activeModal === 'steam' && (
+        <SteamSyncModal
+          savedSteamId={settings.lastSteamId || ''}
+          onSaveSteamId={(id) => setSettings((prev) => ({ ...prev, lastSteamId: id }))}
+          onImportGames={handleImportBatch}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'epic' && (
+        <EpicImportModal
+          onImportGames={handleImportBatch}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {(activeModal === 'add' || activeModal === 'edit') && (
+        <AddEditGameModal
+          initialGame={activeModal === 'edit' ? editingGame : null}
+          onSave={handleSaveGame}
+          onClose={() => {
+            setEditingGame(null);
+            setActiveModal(null);
+          }}
+        />
+      )}
+
+      {activeModal === 'dup' && (
+        <DuplicatesModal
+          candidates={duplicateCandidates}
+          onMergePair={handleMergePair}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'data' && (
+        <DataModal
+          gamesCount={games.length}
+          onClose={() => setActiveModal(null)}
+          onExportJson={() => {
+            exportLibraryToJson(games);
+            showToast('Backup JSON berhasil diunduh.', 'success');
+          }}
+          onExportCsv={() => {
+            exportLibraryToCsv(games);
+            showToast('Seluruh library diekspor ke CSV.', 'success');
+          }}
+          onRestoreJson={handleRestoreJson}
+          onLoadSample={handleLoadSample}
+          onClearAll={handleClearAll}
+        />
+      )}
+    </div>
+  );
+}
