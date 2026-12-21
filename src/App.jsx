@@ -461,7 +461,6 @@ useEffect(() => {
           onViewModeChange={setViewMode}
           onEnrichGenres={handleEnrichGenres}
           isEnriching={isEnriching}
-          missingGenreSteamCount={missingGenreSteamGames.length}
           filteredCount={filteredAndSorted.length}
           totalCount={games.length}
           onResetFilters={resetFilters}
