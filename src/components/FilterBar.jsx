@@ -47,9 +47,7 @@ export default function FilterBar({
         >
           <option value="all">Semua Platform</option>
           <option value="both">Steam + Epic (Overlap)</option>
-          <option value="steam">Steam (Semua)</option>
           <option value="steam-only">Steam Saja</option>
-          <option value="epic">Epic (Semua)</option>
           <option value="epic-only">Epic Saja</option>
         </select>
 
