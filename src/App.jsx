@@ -157,15 +157,12 @@ useEffect(() => {
     const filtered = games.filter((g) => {
       if (platformFilter === 'both') {
         if (!(g.platforms.includes('steam') && g.platforms.includes('epic'))) return false;
-      } else if (platformFilter === 'steam') {
-        if (!g.platforms.includes('steam')) return false;
       } else if (platformFilter === 'steam-only') {
         if (!(g.platforms.includes('steam') && !g.platforms.includes('epic'))) return false;
-      } else if (platformFilter === 'epic') {
-        if (!g.platforms.includes('epic')) return false;
       } else if (platformFilter === 'epic-only') {
         if (!(g.platforms.includes('epic') && !g.platforms.includes('steam'))) return false;
       }
+      // 'all' atau nilai lama ('steam', 'epic') otomatis jatuh ke sini (tampilkan semua)
 
       if (statusFilter !== 'all' && g.status !== statusFilter) return false;
 
