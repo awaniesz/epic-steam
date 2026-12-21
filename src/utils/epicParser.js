@@ -342,3 +342,10 @@ export function parseEpicInput(rawText, options = {}) {
 
   return { format: 'Daftar Teks (per baris)', items, skippedNonGames, warnings };
 }
+
+export async function fetchCloudEpicLibrary() {
+  const res = await fetch('/api/epic-library', { cache: 'no-store' });
+  if (!res.ok) throw new Error(`Gagal memuat Epic library (${res.status})`);
+  const data = await res.json();
+  return Array.isArray(data.games) ? data.games : [];
+}

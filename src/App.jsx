@@ -10,6 +10,7 @@ import HeaderBar from './components/HeaderBar.jsx';
 import StatsCards from './components/StatsCards.jsx';
 import SteamSyncModal from './components/SteamSyncModal.jsx';
 import { SAMPLE_LIBRARY } from './data/sampleLibrary.js';
+import { fetchCloudEpicLibrary } from './utils/epicParser.js';
 import {
   findPotentialDuplicates,
   mergeIntoLibrary,
@@ -63,6 +64,61 @@ export default function App() {
   }, [toast]);
 
   const showToast = (text, kind = 'info') => setToast({ text, kind });
+
+useEffect(() => {
+    let active = true;
+
+    async function syncEpicFromCloud() {
+      try {
+        const cloudGames = await fetchCloudEpicLibrary();
+        if (!active || cloudGames.length === 0) return;
+
+        // Konversi format Vercel Blob ke unified schema dedup.js
+        const normalizedIncoming = cloudGames
+          .filter((item) => item?.title && String(item.title).trim())
+          .map((item) => {
+            const title = String(item.title).trim();
+            return {
+              title,
+              platforms: ['epic'],
+              epic: {
+                title,
+                publisher: item.publisher || '',
+                acquiredAt: item.acquiredAt || null,
+                source: 'vercel-blob',
+              },
+            };
+          });
+
+        if (normalizedIncoming.length === 0) return;
+
+        setGames((prev) => {
+          const { games: merged, stats } = mergeIntoLibrary(prev, normalizedIncoming);
+
+          // Jangan timpa state/localStorage atau munculkan toast kalau tidak ada perubahan
+          if (stats.added === 0 && stats.mergedCrossStore === 0) {
+            return prev;
+          }
+
+          setToast({
+            text: `Epic Cloud: +${stats.added} baru, ${stats.mergedCrossStore} digabung lintas store.`,
+            kind: 'success',
+          });
+          return merged;
+        });
+      } catch (err) {
+        if (active) {
+          console.error('Epic cloud sync error:', err);
+        }
+      }
+    }
+
+    syncEpicFromCloud();
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const allGenres = useMemo(() => {
     const set = new Set();
