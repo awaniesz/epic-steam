@@ -130,6 +130,27 @@ export function httpsGetJson(targetUrl, timeoutMs = 12000, redirectDepth = 0) {
 }
 
 /**
+ * Menjalankan fn untuk setiap item dengan paling banyak `limit` proses sekaligus.
+ * Urutan hasil sama dengan urutan item. fn diharapkan menangani error-nya sendiri.
+ */
+export async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+
+  async function worker() {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await fn(items[index], index);
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(limit, items.length) }, worker);
+  await Promise.all(workers);
+  return results;
+}
+
+/**
  * Validasi input sederhana agar aman dari karakter injeksi URL.
  */
 export function extractSteamIdentifier(input) {

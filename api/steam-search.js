@@ -1,4 +1,4 @@
-import { httpsGetJson, readJsonBody, sendJson } from './_lib/http.js';
+import { httpsGetJson, mapLimit, readJsonBody, sendJson } from './_lib/http.js';
 
 const EXTRA_NON_GAME_WORDS = [
   'soundtrack',
@@ -148,8 +148,10 @@ export default async function handler(req, res) {
   }
 
   const matches = {};
+  const failed = [];
 
-  for (const rawTitle of titles) {
+  // Paralel dengan batas 4 agar 12 judul selesai jauh sebelum fungsi serverless time out.
+  await mapLimit(titles, 4, async (rawTitle) => {
     try {
       const cleaned = rawTitle.replace(/[™®©]/g, '').trim();
       let items = await searchSteamStore(cleaned);
@@ -166,9 +168,20 @@ export default async function handler(req, res) {
 
       matches[rawTitle] = match;
     } catch {
+      // Gagal menghubungi Steam BUKAN berarti "tidak ada di Steam": laporkan terpisah.
       matches[rawTitle] = null;
+      failed.push(rawTitle);
     }
+  });
+
+  if (failed.length === titles.length) {
+    sendJson(res, 502, {
+      error: 'Steam Store tidak dapat dihubungi dari server. Coba lagi beberapa saat lagi.',
+      matches,
+      failed,
+    });
+    return;
   }
 
-  sendJson(res, 200, { matches });
-}
+  sendJson(res, 200, { matches, failed });
+}

@@ -1,4 +1,4 @@
-import { cleanDisplayTitle, normalizeTitle, titleSimilarity } from './normalize.js';
+import { cleanDisplayTitle, extractNumbers, normalizeTitle } from './normalize.js';
 
 export const STATUS_OPTIONS = [
   { value: 'unplayed', label: 'Belum Dimainkan' },
@@ -131,6 +131,11 @@ export function buildGameRecord(raw = {}) {
     lastPlayed: raw.lastPlayed || steam?.lastPlayed || null,
     notes: String(raw.notes || ''),
     preferredPlatform,
+    // AppID Steam hasil pencocokan judul untuk game Epic-only (sumber cover & genre). Bukan kepemilikan.
+    steamMatchAppId:
+      !steam?.appid && Number.isInteger(Number(raw.steamMatchAppId)) && Number(raw.steamMatchAppId) > 0
+        ? Number(raw.steamMatchAppId)
+        : null,
     updatedAt: raw.updatedAt || new Date().toISOString(),
   };
 }
@@ -225,8 +230,20 @@ export function mergeTwoRecords(target, source) {
     lastPlayed,
     notes,
     preferredPlatform,
+    steamMatchAppId: steam?.appid ? null : target.steamMatchAppId || source.steamMatchAppId || null,
     updatedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * Dua record dianggap produk berbeda bila keduanya punya Steam AppID dan nilainya tidak sama
+ * (mis. "Skyrim" dan "Skyrim Special Edition", atau dua versi "Resident Evil 4").
+ * Normalisasi judul menyamakan nama-nama itu, tetapi keduanya produk Steam yang dibeli terpisah.
+ */
+function isDistinctSteamProduct(a, b) {
+  const idA = a.steam?.appid;
+  const idB = b.steam?.appid;
+  return Boolean(idA && idB && Number(idA) !== Number(idB));
 }
 
 /**
@@ -267,7 +284,10 @@ export function mergeIntoLibrary(existingGames, incomingRawList) {
     // 3. Cocokkan berdasar judul yang sudah dinormalisasi (cross-store dedup!)
     if (matchIndex === -1 && incoming.normalizedKey) {
       matchIndex = games.findIndex(
-        (g) => g.normalizedKey && g.normalizedKey === incoming.normalizedKey
+        (g) =>
+          g.normalizedKey &&
+          g.normalizedKey === incoming.normalizedKey &&
+          !isDistinctSteamProduct(g, incoming)
       );
     }
 
@@ -293,32 +313,129 @@ export function mergeIntoLibrary(existingGames, incomingRawList) {
 }
 
 /**
+ * Profil judul yang dihitung SEKALI per game: judul ternormalisasi, himpunan angka sekuel,
+ * bigram karakter, dan himpunan token. Versi lama menghitung ulang semuanya untuk setiap
+ * pasangan (O(n^2) normalisasi regex), sehingga 1000 game butuh puluhan detik.
+ */
+function buildTitleProfile(title) {
+  const loose = normalizeTitle(title, { loose: true });
+  if (!loose) return null;
+
+  const compact = loose.replace(/\s+/g, '');
+  const bigrams = new Map();
+  for (let i = 0; i < compact.length - 1; i++) {
+    const bg = compact.slice(i, i + 2);
+    bigrams.set(bg, (bigrams.get(bg) || 0) + 1);
+  }
+
+  return {
+    loose,
+    nums: extractNumbers(loose),
+    compact,
+    bigrams,
+    bigramTotal: Math.max(0, compact.length - 1),
+    tokens: new Set(loose.split(/\s+/).filter(Boolean)),
+  };
+}
+
+function profileDice(a, b) {
+  if (!a.compact || !b.compact) return 0;
+  if (a.compact === b.compact) return 1;
+  if (a.compact.length < 2 || b.compact.length < 2) return 0;
+
+  const [small, large] = a.bigrams.size <= b.bigrams.size ? [a, b] : [b, a];
+  let intersect = 0;
+  for (const [bg, count] of small.bigrams) {
+    const other = large.bigrams.get(bg);
+    if (other) intersect += Math.min(count, other);
+  }
+  return (2 * intersect) / (a.bigramTotal + b.bigramTotal);
+}
+
+function profileJaccard(a, b) {
+  if (a.tokens.size === 0 || b.tokens.size === 0) return 0;
+  let inter = 0;
+  for (const t of a.tokens) {
+    if (b.tokens.has(t)) inter += 1;
+  }
+  const union = a.tokens.size + b.tokens.size - inter;
+  return union === 0 ? 0 : inter / union;
+}
+
+/**
+ * Batas atas skor tanpa menghitung bigram: Dice <= 2*min/(n1+n2), Jaccard <= min/max.
+ * Pasangan yang batas atasnya di bawah threshold dilewati tanpa mengubah hasil akhir.
+ */
+function canReachThreshold(a, b, threshold) {
+  const total = a.bigramTotal + b.bigramTotal;
+  const diceBound =
+    a.compact === b.compact
+      ? 1
+      : a.bigramTotal === 0 || b.bigramTotal === 0
+        ? 0
+        : (2 * Math.min(a.bigramTotal, b.bigramTotal)) / total;
+  const jaccardBound =
+    Math.min(a.tokens.size, b.tokens.size) / Math.max(a.tokens.size, b.tokens.size);
+  return diceBound >= threshold || jaccardBound >= threshold;
+}
+
+/**
  * Mencari pasangan kandidat duplikat yang belum tergabung menggunakan fuzzy similarity.
+ * Hasil (isi dan urutan) identik dengan implementasi naif sebelumnya.
  */
 export function findPotentialDuplicates(games, threshold = 0.78) {
-  const candidates = [];
-  for (let i = 0; i < games.length; i++) {
-    for (let j = i + 1; j < games.length; j++) {
-      const a = games[i];
-      const b = games[j];
-      const looseA = normalizeTitle(a.title, { loose: true });
-      const looseB = normalizeTitle(b.title, { loose: true });
-      const score = looseA && looseA === looseB ? 1 : titleSimilarity(a.title, b.title);
-      if (score >= threshold) {
-        candidates.push({
-          key: `${a.id}__${b.id}`,
-          gameA: a,
-          gameB: b,
-          score: Number(score.toFixed(2)),
-          reason:
-            looseA === looseB
+  // Judul dengan angka sekuel berbeda tidak pernah dianggap mirip, jadi cukup bandingkan
+  // di dalam kelompok yang angka sekuelnya sama.
+  const buckets = new Map();
+  games.forEach((game, index) => {
+    const profile = buildTitleProfile(game.title);
+    if (!profile) return;
+    const entry = { game, index, profile };
+    const bucket = buckets.get(profile.nums);
+    if (bucket) bucket.push(entry);
+    else buckets.set(profile.nums, [entry]);
+  });
+
+  const found = [];
+  for (const bucket of buckets.values()) {
+    for (let i = 0; i < bucket.length; i++) {
+      for (let j = i + 1; j < bucket.length; j++) {
+        const a = bucket[i];
+        const b = bucket[j];
+        const identical = a.profile.loose === b.profile.loose;
+
+        let score = 1;
+        if (!identical) {
+          if (!canReachThreshold(a.profile, b.profile, threshold)) continue;
+          score = Math.max(profileDice(a.profile, b.profile), profileJaccard(a.profile, b.profile));
+        }
+        if (score < threshold) continue;
+
+        found.push({
+          order: [a.index, b.index],
+          candidate: {
+            key: `${a.game.id}__${b.game.id}`,
+            gameA: a.game,
+            gameB: b.game,
+            score: Number(score.toFixed(2)),
+            reason: identical
               ? 'Judul identik (beda edisi / remaster)'
               : `Kemiripan judul ${Math.round(score * 100)}%`,
+          },
         });
       }
     }
   }
-  return candidates.sort((x, y) => y.score - x.score);
+
+  // Skor tertinggi dulu; skor sama mengikuti urutan pasangan di library (sama seperti sebelumnya).
+  return found
+    .sort(
+      (x, y) =>
+        y.candidate.score - x.candidate.score ||
+        x.order[0] - y.order[0] ||
+        x.order[1] - y.order[1]
+    )
+    .map((item) => item.candidate);
 }
 
 /**

@@ -19,6 +19,19 @@ Dasbor inventaris game PC gabungan untuk **Steam** dan **Epic Games Store**, dib
 * **Ekspor CSV & Backup/Restore JSON** — CSV ber-BOM UTF-8 agar rapi dibuka di Microsoft Excel, plus Backup JSON ber-versi (mode Gabung & Deduplikasi atau Ganti Semua).
 * **Privasi & Keamanan** — Data library tersimpan lokal di `localStorage` browser; `.gitignore` mengabaikan `.env*`, `node_modules/`, `dist/`, `.vercel/`, dan file backup lokal.
 
+## Epic Cloud (Vercel Blob) & Keamanan
+
+Library Epic bisa disimpan di **Vercel Blob** dan dimuat otomatis setiap aplikasi dibuka:
+
+| Endpoint | Fungsi | Variabel environment |
+| --- | --- | --- |
+| `POST /api/epic-sync` | Menambah game ke library cloud (hanya menambah, tidak pernah menghapus). Dikirim dengan header `Authorization: Bearer <SYNC_SECRET>`. | `SYNC_SECRET`, `BLOB_READ_WRITE_TOKEN` |
+| `GET /api/epic-library` | Membaca library cloud untuk aplikasi. | `BLOB_READ_WRITE_TOKEN`, opsional `ACCESS_KEY` |
+
+* **Keamanan penulisan:** jika file di Blob gagal dibaca atau rusak, `epic-sync` berhenti dan tidak menulis apa pun. Penulisan memakai ETag (`ifMatch`) sehingga tidak menimpa perubahan yang masuk bersamaan.
+* **Kunci Akses (`ACCESS_KEY`)**: bila di-set di Vercel, `GET /api/epic-library` dan pemakaian `STEAM_API_KEY` milik server hanya melayani permintaan yang membawa header `x-access-key` yang sama. Isi kunci itu di aplikasi lewat menu **Data → Kunci Akses**. Jika `ACCESS_KEY` tidak di-set, kedua endpoint tetap terbuka seperti sebelumnya. Mengetik Steam Web API Key sendiri di modal Sync Steam selalu diperbolehkan.
+* **Menghapus game Epic cloud:** game yang Anda hapus (atau lewat *Kosongkan Library*) tidak dimuat ulang otomatis. Menu **Data** menampilkan tombol untuk memulihkannya.
+
 ## Struktur Direktori
 
 ```text
@@ -27,7 +40,10 @@ game-library-hub/
 │   ├── _lib/
 │   │   └── http.js              # Helper HTTP & HTTPS stdlib (zero dependency)
 │   ├── steam-library.js         # Serverless proxy Steam Web API
-│   └── steam-details.js         # Serverless proxy metadata genre Steam Store
+│   ├── steam-details.js         # Serverless proxy metadata genre Steam Store
+│   ├── steam-search.js          # Serverless pencarian appid & cover Steam dari judul (game Epic)
+│   ├── epic-library.js          # GET library Epic dari Vercel Blob
+│   └── epic-sync.js             # POST tambah game ke library Epic (Vercel Blob)
 ├── public/
 │   └── favicon.svg
 ├── src/

@@ -1,7 +1,7 @@
 import { STATUS_OPTIONS } from '../utils/dedup.js';
 import { formatLastPlayed, formatPlaytimeHours } from '../utils/format.js';
+import CoverImage from './CoverImage.jsx';
 import { IconEdit, IconEpic, IconSteam, IconTrash } from './Icons.jsx';
-import { useEffect, useState } from 'react';
 
 const COLUMNS = [
   { key: 'title', label: 'Judul Game' },
@@ -14,33 +14,19 @@ const COLUMNS = [
   { key: 'lastPlayed', label: 'Terakhir Main' },
 ];
 
-// Letakkan di atas export default function GameTable
 function GameThumb({ src, title }) {
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [src]);
-
-  if (!src || failed) {
-    return (
-      <div className="thumb thumb-placeholder" aria-hidden="true">
-        {title.slice(0, 2).toUpperCase()}
-      </div>
-    );
-  }
-
   return (
-    <img
+    <CoverImage
       src={src}
-      alt=""
       className="thumb"
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      fallback={
+        <div className="thumb thumb-placeholder" aria-hidden="true">
+          {title.slice(0, 2).toUpperCase()}
+        </div>
+      }
     />
   );
-} 
+}
 
 export default function GameTable({
   games,

@@ -1,3 +1,4 @@
+import { hasValidAccessKey } from './_lib/auth.js';
 import {
   extractSteamIdentifier,
   httpsGetJson,
@@ -37,7 +38,20 @@ export default async function handler(req, res) {
     return;
   }
 
-  const apiKey = String(body.apiKey || process.env.STEAM_API_KEY || '').trim();
+  const bodyKey = String(body.apiKey || '').trim();
+  const serverKey = String(process.env.STEAM_API_KEY || '').trim();
+
+  // Memakai key milik server hanya untuk pemegang Kunci Akses (jika ACCESS_KEY di-set).
+  // Key yang diketik sendiri oleh pengguna di modal tetap boleh tanpa Kunci Akses.
+  if (!bodyKey && serverKey && !hasValidAccessKey(req)) {
+    sendJson(res, 401, {
+      error:
+        'Situs ini memakai Steam API Key milik server. Isi Kunci Akses di menu Data, atau ketik Steam Web API Key Anda sendiri.',
+    });
+    return;
+  }
+
+  const apiKey = bodyKey || serverKey;
   const steamInput = body.steamIdOrUrl || body.steamId || '';
   const includeFree = body.includeFree !== false;
 

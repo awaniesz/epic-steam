@@ -1,7 +1,14 @@
 import { useState } from 'react';
+import { withAccessKey } from '../utils/api.js';
 import { IconClose, IconSteam } from './Icons.jsx';
 
-export default function SteamSyncModal({ onClose, onImportGames, savedSteamId, onSaveSteamId }) {
+export default function SteamSyncModal({
+  onClose,
+  onImportGames,
+  savedSteamId,
+  onSaveSteamId,
+  accessKey,
+}) {
   const [steamIdOrUrl, setSteamIdOrUrl] = useState(savedSteamId || '');
   const [apiKey, setApiKey] = useState('');
   const [includeFree, setIncludeFree] = useState(true);
@@ -16,7 +23,7 @@ export default function SteamSyncModal({ onClose, onImportGames, savedSteamId, o
     try {
       const response = await fetch('/api/steam-library', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: withAccessKey({ 'Content-Type': 'application/json' }, accessKey),
         body: JSON.stringify({
           steamIdOrUrl: steamIdOrUrl.trim(),
           apiKey: apiKey.trim(),

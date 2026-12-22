@@ -1,30 +1,18 @@
-import { useEffect, useState } from 'react';
 import { STATUS_OPTIONS } from '../utils/dedup.js';
 import { formatPlaytimeHours } from '../utils/format.js';
+import CoverImage from './CoverImage.jsx';
 import { IconEdit, IconEpic, IconSteam, IconTrash } from './Icons.jsx';
 
 function CardCoverImage({ src, title }) {
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [src]);
-
-  if (!src || failed) {
-    return (
-      <div className="card-cover-fallback">
-        <span>{title.slice(0, 2).toUpperCase()}</span>
-      </div>
-    );
-  }
-
   return (
-    <img
+    <CoverImage
       src={src}
       alt={title}
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      fallback={
+        <div className="card-cover-fallback">
+          <span>{title.slice(0, 2).toUpperCase()}</span>
+        </div>
+      }
     />
   );
 }

@@ -1,4 +1,4 @@
-import { httpsGetJson, readJsonBody, sendJson } from './_lib/http.js';
+import { httpsGetJson, mapLimit, readJsonBody, sendJson } from './_lib/http.js';
 
 /**
  * POST /api/steam-details
@@ -40,8 +40,9 @@ export default async function handler(req, res) {
   }
 
   const results = {};
+  const failed = [];
 
-  for (const appid of appids) {
+  await mapLimit(appids, 4, async (appid) => {
     try {
       const storeUrl = new URL('https://store.steampowered.com/api/appdetails');
       storeUrl.searchParams.set('appids', String(appid));
@@ -51,8 +52,8 @@ export default async function handler(req, res) {
       const data = await httpsGetJson(storeUrl.toString(), 9000);
       const entry = data?.[String(appid)];
       if (!entry || !entry.success || !entry.data) {
-        results[String(appid)] = null;
-        continue;
+        results[String(appid)] = null; // Steam menjawab: tidak ada data untuk app ini
+        return;
       }
 
       const genres = Array.isArray(entry.data.genres)
@@ -70,9 +71,20 @@ export default async function handler(req, res) {
           `https://cdn.akamai.steamstatic.com/steam/apps/${appid}/header.jpg`,
       };
     } catch {
+      // Gagal menghubungi Steam (bukan "tidak ada data"): laporkan agar bisa dicoba lagi.
       results[String(appid)] = null;
+      failed.push(appid);
     }
+  });
+
+  if (failed.length === appids.length) {
+    sendJson(res, 502, {
+      error: 'Steam Store tidak dapat dihubungi dari server. Coba lagi beberapa saat lagi.',
+      details: results,
+      failed,
+    });
+    return;
   }
 
-  sendJson(res, 200, { details: results });
+  sendJson(res, 200, { details: results, failed });
 }

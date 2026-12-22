@@ -55,6 +55,37 @@ const LOOSE_EXTRA_PHRASES = [
   'classic',
 ];
 
+/**
+ * Regex frasa edisi dikompilasi SEKALI (bukan di setiap pemanggilan normalizeTitle).
+ * Urutan dari frasa terpanjang agar pencocokan bersih.
+ */
+function compilePhrases(phrases) {
+  return phrases
+    .slice()
+    .sort((a, b) => b.length - a.length)
+    .map((phrase) => {
+      const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`\\b${escaped}\\b`, 'gi');
+    });
+}
+
+const STRICT_PHRASE_REGEXES = compilePhrases(EDITION_PHRASES);
+const LOOSE_PHRASE_REGEXES = compilePhrases([...EDITION_PHRASES, ...LOOSE_EXTRA_PHRASES]);
+
+/**
+ * "X" hanya dianggap angka Romawi 10 bila berada di akhir judul. Di tengah judul ia hampir
+ * selalu berarti "x" (crossover, mis. "Street Fighter X Tekken"). Di akhir judul pun, beberapa
+ * seri memakai X sebagai nama, bukan angka ("Mega Man X", "Pokemon X").
+ */
+function isRomanTen(tokens, index) {
+  if (index !== tokens.length - 1) return false;
+  const prev = tokens[index - 1];
+  const prev2 = tokens[index - 2];
+  if (prev === 'pokemon') return false;
+  if (prev === 'man' && prev2 === 'mega') return false;
+  return true;
+}
+
 function stripDiacritics(str) {
   return str.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }
@@ -85,19 +116,10 @@ export function normalizeTitle(raw, options = {}) {
   s = s.replace(/\((pc|win|win64|steam|epic|egs|goty|deluxe)\)/gi, ' ');
 
   // Hapus frasa edisi umum
-  const phrases = loose
-    ? [...EDITION_PHRASES, ...LOOSE_EXTRA_PHRASES]
-    : EDITION_PHRASES;
-
-  // Urutkan dari terpanjang agar pencocokan bersih
-  phrases
-    .slice()
-    .sort((a, b) => b.length - a.length)
-    .forEach((phrase) => {
-      const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const regex = new RegExp(`\\b${escaped}\\b`, 'gi');
-      s = s.replace(regex, ' ');
-    });
+  const phraseRegexes = loose ? LOOSE_PHRASE_REGEXES : STRICT_PHRASE_REGEXES;
+  for (const regex of phraseRegexes) {
+    s = s.replace(regex, ' ');
+  }
 
   // Hapus kata "edition" sisa yang berdiri sendiri di akhir
   s = s.replace(/\b(edition|win64|x64)\b/g, ' ');
@@ -107,11 +129,11 @@ export function normalizeTitle(raw, options = {}) {
   s = s.replace(/[^a-z0-9]+/g, ' ');
 
   // Konversi angka Romawi menjadi digit & hapus kata sandang "the" di awal
-  const tokens = s
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((tok) => ROMAN_MAP[tok] || tok);
+  const rawTokens = s.trim().split(/\s+/).filter(Boolean);
+  const tokens = rawTokens.map((tok, i) => {
+    if (tok === 'x') return isRomanTen(rawTokens, i) ? ROMAN_MAP.x : tok;
+    return ROMAN_MAP[tok] || tok;
+  });
 
   if (tokens.length > 1 && tokens[0] === 'the') {
     tokens.shift();

@@ -10,8 +10,13 @@ export default function DataModal({
   onRestoreJson,
   onLoadSample,
   onClearAll,
+  accessKey,
+  onSaveAccessKey,
+  dismissedEpicCount,
+  onRestoreDismissedEpic,
 }) {
   const [restoreMode, setRestoreMode] = useState('merge');
+  const [keyInput, setKeyInput] = useState(accessKey || '');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
@@ -98,6 +103,41 @@ export default function DataModal({
 
           {error && <div className="alert alert-error">{error}</div>}
           {message && <div className="alert alert-success">{message}</div>}
+
+          <div className="data-section">
+            <h3>Kunci Akses &amp; Epic Cloud</h3>
+            <p className="helper-text">
+              Isi bila situs ini diamankan dengan variabel <code>ACCESS_KEY</code> di Vercel. Kunci
+              disimpan di browser ini dan dikirim ke server saat memuat library Epic cloud serta saat
+              Sync Steam memakai API Key milik server.
+            </p>
+            <label className="field">
+              <span>Kunci Akses</span>
+              <input
+                type="password"
+                value={keyInput}
+                onChange={(e) => setKeyInput(e.target.value)}
+                placeholder="Kosongkan bila situs tidak memakai ACCESS_KEY"
+                autoComplete="off"
+              />
+            </label>
+            <div className="button-group">
+              <button className="btn btn-secondary" onClick={() => onSaveAccessKey(keyInput)}>
+                Simpan Kunci
+              </button>
+              {dismissedEpicCount > 0 && (
+                <button className="btn btn-secondary" onClick={onRestoreDismissedEpic}>
+                  Pulihkan {dismissedEpicCount} game Epic cloud yang disembunyikan
+                </button>
+              )}
+            </div>
+            {dismissedEpicCount > 0 && (
+              <p className="helper-text">
+                Game Epic cloud yang Anda hapus tidak dimuat ulang otomatis. Tombol di atas
+                memunculkannya kembali.
+              </p>
+            )}
+          </div>
 
           <div className="data-section danger-zone">
             <h3>Pengelolaan Data Awal</h3>

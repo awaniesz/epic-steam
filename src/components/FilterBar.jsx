@@ -15,6 +15,7 @@ export default function FilterBar({
   onViewModeChange,
   onEnrichGenres,
   isEnriching,
+  enrichProgress,
   missingGenreSteamCount,
   filteredCount,
   totalCount,
@@ -78,16 +79,21 @@ export default function FilterBar({
           ))}
         </select>
 
-        {missingGenreSteamCount > 0 && (
+        {(missingGenreSteamCount > 0 || isEnriching) && (
           <button
             className="btn btn-secondary btn-sm"
             onClick={onEnrichGenres}
-            disabled={isEnriching}
-            title="Cari cover, genre, & tahun rilis otomatis dari Steam Store untuk game Epic/Steam yang belum lengkap"
+            title={
+              isEnriching
+                ? 'Klik untuk menghentikan proses'
+                : 'Cari cover, genre, & tahun rilis otomatis dari Steam Store untuk semua game Epic/Steam yang belum lengkap'
+            }
           >
             <IconRefresh />
             <span>
-              {isEnriching ? 'Mengambil...' : `Lengkapi Cover & Genre (${missingGenreSteamCount})`}
+              {isEnriching
+                ? `Berhenti (${enrichProgress} diproses)`
+                : `Lengkapi Cover & Genre (${missingGenreSteamCount})`}
             </span>
           </button>
         )}

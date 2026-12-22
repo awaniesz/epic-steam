@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { STATUS_OPTIONS, buildGameRecord } from '../utils/dedup.js';
+import { playtimeHoursText, resolvePlaytimeInput } from '../utils/playtime.js';
 import { IconClose } from './Icons.jsx';
 
 export default function AddEditGameModal({ initialGame, onClose, onSave }) {
@@ -17,11 +18,7 @@ export default function AddEditGameModal({ initialGame, onClose, onSave }) {
   const [epicAppName, setEpicAppName] = useState(initialGame?.epic?.appName || '');
   const [genresText, setGenresText] = useState((initialGame?.genres || []).join(', '));
   const [status, setStatus] = useState(initialGame?.status || 'backlog');
-  const [playtimeHours, setPlaytimeHours] = useState(
-    initialGame?.playtimeMinutes
-      ? String(Number((initialGame.playtimeMinutes / 60).toFixed(1)))
-      : '0'
-  );
+  const [playtimeHours, setPlaytimeHours] = useState(playtimeHoursText(initialGame?.playtimeMinutes));
   const [releaseYear, setReleaseYear] = useState(
     initialGame?.releaseYear ? String(initialGame.releaseYear) : ''
   );
@@ -49,7 +46,11 @@ export default function AddEditGameModal({ initialGame, onClose, onSave }) {
     if (hasSteam) platforms.push('steam');
     if (hasEpic) platforms.push('epic');
 
-    const minutes = Math.max(0, Math.round(Number(playtimeHours || 0) * 60));
+    // Playtime hanya dikunci sebagai "manual" bila pengguna benar-benar mengubah kolomnya.
+    const { playtimeMinutes: minutes, manualPlaytimeMinutes } = resolvePlaytimeInput(
+      initialGame,
+      playtimeHours
+    );
     const parsedAppId = steamAppId.trim() ? Number(steamAppId.trim()) : null;
 
     const steamObj = hasSteam
@@ -84,7 +85,7 @@ export default function AddEditGameModal({ initialGame, onClose, onSave }) {
       genres: genresText,
       status,
       playtimeMinutes: minutes,
-      manualPlaytimeMinutes: minutes,
+      manualPlaytimeMinutes,
       releaseYear: releaseYear ? Number(releaseYear) : null,
       rating: rating !== '' ? Number(rating) : null,
       notes: notes.trim(),
