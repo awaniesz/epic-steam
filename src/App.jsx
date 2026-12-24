@@ -22,6 +22,18 @@ import { ENRICH_BATCH_SIZE, enrichBatch, isEnrichable, pickEnrichBatch } from '.
 import { exportLibraryToCsv, exportLibraryToJson } from './utils/exportImport.js';
 import { sortGames } from './utils/format.js';
 import {
+  STEAM_AUTO_SYNC_CHECK_MS,
+  STEAM_RETRY_COOLDOWN_MS,
+  addDismissedSteamIds,
+  fetchSteamLibrary,
+  isAutoSyncDue,
+  newSteamTitles,
+  pickSteamIncoming,
+  retryCooldownFor,
+  summarizeTitles,
+  toIncomingSteamGames,
+} from './utils/steamSync.js';
+import {
   clearStoredLibrary,
   loadSettings,
   loadStoredGames,
@@ -52,6 +64,8 @@ export default function App() {
   const [missedEnrichIds, setMissedEnrichIds] = useState(() => new Set());
   const [enrichProgress, setEnrichProgress] = useState(0);
   const [cloudSyncTick, setCloudSyncTick] = useState(0);
+  const [isSteamSyncing, setIsSteamSyncing] = useState(false);
+  const [steamSyncError, setSteamSyncError] = useState('');
 
   // Ref berisi nilai terbaru untuk proses async panjang (sync cloud, "lengkapi semua").
   const gamesRef = useRef(games);
@@ -61,9 +75,18 @@ export default function App() {
   const missedRef = useRef(missedEnrichIds);
   missedRef.current = missedEnrichIds;
   const stopEnrichRef = useRef(false);
+  // Sync Steam otomatis: penjaga agar tidak jalan ganda (termasuk StrictMode), catatan percobaan
+  // terakhir untuk masa tunggu setelah gagal, dan pesan galat yang sudah ditampilkan sesi ini.
+  const steamSyncingRef = useRef(false);
+  const steamAttemptRef = useRef({ at: 0, cooldown: STEAM_RETRY_COOLDOWN_MS });
+  const steamErrorShownRef = useRef(false);
+  const runSteamSyncRef = useRef(null);
 
   const accessKey = settings.accessKey || '';
   const dismissedEpicCount = (settings.dismissedEpic || []).length;
+  const dismissedSteamCount = (settings.dismissedSteam || []).length;
+  const autoSteamSyncEnabled = settings.autoSteamSync !== false;
+  const hasSteamId = Boolean(String(settings.lastSteamId || '').trim());
 
   useEffect(() => {
     saveStoredGames(games);
@@ -244,9 +267,11 @@ export default function App() {
     if (!window.confirm(`Hapus "${game.title}" dari library?`)) return;
     setGames((prev) => prev.filter((g) => g.id !== game.id));
     // Catat agar entri Epic cloud-nya tidak dimuat kembali pada kunjungan berikutnya.
+    // Begitu pula agar tidak ditarik kembali oleh sync Steam otomatis.
     setSettings((prev) => ({
       ...prev,
       dismissedEpic: addDismissedKeys(prev.dismissedEpic, [game]),
+      dismissedSteam: addDismissedSteamIds(prev.dismissedSteam, [game]),
     }));
     showToast(`"${game.title}" dihapus.`);
   };
@@ -298,6 +323,7 @@ export default function App() {
     setSettings((prev) => ({
       ...prev,
       dismissedEpic: addDismissedKeys(prev.dismissedEpic, games),
+      dismissedSteam: addDismissedSteamIds(prev.dismissedSteam, games),
     }));
     setGames([]);
     showToast('Seluruh data library dikosongkan.');
@@ -377,6 +403,9 @@ export default function App() {
 
   const handleSaveAccessKey = (value) => {
     setSettings((prev) => ({ ...prev, accessKey: String(value || '').trim() }));
+    // Kunci baru = beri kesempatan sync Steam otomatis mencoba lagi tanpa menunggu.
+    steamAttemptRef.current = { at: 0, cooldown: STEAM_RETRY_COOLDOWN_MS };
+    steamErrorShownRef.current = false;
     showToast(value ? 'Kunci Akses disimpan di browser ini.' : 'Kunci Akses dihapus.', 'success');
   };
 
@@ -384,6 +413,119 @@ export default function App() {
     setSettings((prev) => ({ ...prev, dismissedEpic: [] }));
     setCloudSyncTick((t) => t + 1);
     showToast('Game Epic cloud yang disembunyikan sedang dimuat ulang.', 'info');
+  };
+
+  /**
+   * Menarik library Steam memakai SteamID yang tersimpan dan STEAM_API_KEY milik server.
+   * Hanya menambah/memperbarui game (tidak pernah menghapus), dan melewati game yang sengaja
+   * dihapus pengguna. `manual: true` = dipicu tombol "Sync sekarang": selalu memberi umpan balik.
+   */
+  const runSteamSync = async ({ manual = false } = {}) => {
+    if (steamSyncingRef.current) return;
+    const cfg = settingsRef.current;
+    const steamId = String(cfg.lastSteamId || '').trim();
+    if (!steamId) {
+      if (manual) {
+        showToast('Lakukan satu kali Sync Steam manual dulu agar SteamID tersimpan.', 'error');
+      }
+      return;
+    }
+
+    steamSyncingRef.current = true;
+    steamAttemptRef.current = { at: Date.now(), cooldown: STEAM_RETRY_COOLDOWN_MS };
+    setIsSteamSyncing(true);
+    try {
+      const data = await fetchSteamLibrary({
+        steamIdOrUrl: steamId,
+        accessKey: cfg.accessKey || '',
+        includeFree: cfg.steamIncludeFree !== false,
+      });
+
+      // Baca ulang setelah await: pengguna mungkin menghapus game selama permintaan berjalan.
+      const snapshot = gamesRef.current;
+      const incoming = pickSteamIncoming(
+        snapshot,
+        toIncomingSteamGames(data),
+        settingsRef.current.dismissedSteam || []
+      );
+      const titles = newSteamTitles(snapshot, incoming);
+      const { games: merged } = mergeIntoLibrary(snapshot, incoming);
+      setGames((prev) => (prev === snapshot ? merged : mergeIntoLibrary(prev, incoming).games));
+
+      setSettings((prev) => ({
+        ...prev,
+        lastSteamSyncAt: new Date().toISOString(),
+        lastSteamId: data.steamId || prev.lastSteamId,
+      }));
+      setSteamSyncError('');
+      steamErrorShownRef.current = false;
+
+      if (titles.length > 0) {
+        showToast(`Steam: +${titles.length} game baru (${summarizeTitles(titles)}).`, 'success');
+      } else if (manual) {
+        showToast(`Library Steam sudah mutakhir (${incoming.length} game dicek).`, 'info');
+      }
+    } catch (err) {
+      const status = err?.status || 0;
+      const message = err?.message || 'Terjadi kesalahan saat menghubungi endpoint Steam.';
+      steamAttemptRef.current = { at: Date.now(), cooldown: retryCooldownFor(status) };
+      setSteamSyncError(message);
+      if (manual) {
+        showToast(`Sync Steam gagal: ${message}`, 'error');
+      } else if ((status === 401 || status === 403) && !steamErrorShownRef.current) {
+        // Hanya masalah yang bisa diperbaiki pengguna yang layak muncul, dan cukup sekali per sesi.
+        steamErrorShownRef.current = true;
+        showToast(`Sync Steam otomatis gagal: ${message}`, 'error');
+      } else {
+        console.warn('Sync Steam otomatis gagal:', message);
+      }
+    } finally {
+      steamSyncingRef.current = false;
+      setIsSteamSyncing(false);
+    }
+  };
+  runSteamSyncRef.current = runSteamSync;
+
+  useEffect(() => {
+    // Sync otomatis: saat aplikasi dibuka, saat tab kembali aktif, dan berkala selama tab terbuka.
+    // Pemeriksaan ini murni lokal; permintaan ke server hanya bila jadwal sudah jatuh tempo.
+    const check = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const cfg = settingsRef.current;
+      const due = isAutoSyncDue({
+        enabled: cfg.autoSteamSync !== false,
+        steamId: cfg.lastSteamId,
+        lastSyncAt: cfg.lastSteamSyncAt,
+        lastAttemptAt: steamAttemptRef.current.at,
+        cooldown: steamAttemptRef.current.cooldown,
+      });
+      if (due) runSteamSyncRef.current?.({ manual: false });
+    };
+
+    check();
+    const timer = setInterval(check, STEAM_AUTO_SYNC_CHECK_MS);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [autoSteamSyncEnabled, hasSteamId, accessKey]);
+
+  const handleToggleAutoSteamSync = (enabled) => {
+    steamAttemptRef.current = { at: 0, cooldown: STEAM_RETRY_COOLDOWN_MS };
+    steamErrorShownRef.current = false;
+    setSettings((prev) => ({ ...prev, autoSteamSync: enabled }));
+    showToast(
+      enabled ? 'Sync Steam otomatis diaktifkan.' : 'Sync Steam otomatis dimatikan.',
+      'success'
+    );
+  };
+
+  const handleRestoreDismissedSteam = () => {
+    // settingsRef diperbarui lebih dulu karena runSteamSync membacanya sebelum render berikutnya.
+    settingsRef.current = { ...settingsRef.current, dismissedSteam: [] };
+    setSettings((prev) => ({ ...prev, dismissedSteam: [] }));
+    runSteamSync({ manual: true });
   };
 
   const resetFilters = () => {
@@ -478,7 +620,18 @@ export default function App() {
         <SteamSyncModal
           accessKey={accessKey}
           savedSteamId={settings.lastSteamId || ''}
-          onSaveSteamId={(id) => setSettings((prev) => ({ ...prev, lastSteamId: id }))}
+          savedIncludeFree={settings.steamIncludeFree !== false}
+          onSaveSteamId={(id, opts) => {
+            // Sync manual yang berhasil juga menjadi titik awal jadwal sync otomatis.
+            steamErrorShownRef.current = false;
+            setSteamSyncError('');
+            setSettings((prev) => ({
+              ...prev,
+              lastSteamId: id,
+              lastSteamSyncAt: new Date().toISOString(),
+              steamIncludeFree: opts?.includeFree !== false,
+            }));
+          }}
           onImportGames={handleImportBatch}
           onClose={() => setActiveModal(null)}
         />
@@ -529,6 +682,15 @@ export default function App() {
           onSaveAccessKey={handleSaveAccessKey}
           dismissedEpicCount={dismissedEpicCount}
           onRestoreDismissedEpic={handleRestoreDismissedEpic}
+          autoSteamSync={autoSteamSyncEnabled}
+          onToggleAutoSteamSync={handleToggleAutoSteamSync}
+          hasSteamId={hasSteamId}
+          lastSteamSyncAt={settings.lastSteamSyncAt || ''}
+          isSteamSyncing={isSteamSyncing}
+          steamSyncError={steamSyncError}
+          onSyncSteamNow={() => runSteamSync({ manual: true })}
+          dismissedSteamCount={dismissedSteamCount}
+          onRestoreDismissedSteam={handleRestoreDismissedSteam}
         />
       )}
     </div>
