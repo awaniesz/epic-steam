@@ -5,6 +5,7 @@ Dasbor inventaris game PC gabungan untuk **Steam** dan **Epic Games Store**, dib
 ## Fitur Utama
 
 * **Sinkronisasi Steam Web API (`api/steam-library.js`)** — Mendukung input SteamID64 maupun URL profil / custom vanity URL, lengkap dengan opsi menyertakan game gratis.
+* **Sync Steam Otomatis (`src/utils/steamSync.js`)** — Setelah satu kali sync manual (agar SteamID tersimpan), game baru yang dibeli di Steam ditarik otomatis saat aplikasi dibuka, saat tab kembali aktif, dan berkala selama tab terbuka (paling sering sekali per 30 menit). Memakai `STEAM_API_KEY` milik server, hanya menambah game dan memperbarui waktu bermain (tidak pernah menghapus, status/rating/catatan Anda tetap), dan tidak memunculkan lagi game yang sudah Anda hapus. Bisa dimatikan, atau dijalankan langsung lewat **Data → Sinkronisasi Steam Otomatis**.
 * **Enrichment Metadata Steam Store (`api/steam-details.js`)** — Mengambil genre, tahun rilis, dan gambar header resmi secara bertahap (maks. 12 app per request agar aman terhadap rate-limit).
 * **Parser Epic Games Multi-Format (`src/utils/epicParser.js`)** — Mendeteksi otomatis:
   * JSON ekspor akun resmi Epic (`entitlements`, `records`)
@@ -106,7 +107,8 @@ Buka `http://localhost:5173`. Endpoint `/api/steam-library` dan `/api/steam-deta
 2. **Deploy di Vercel:**
    * Buka dashboard Vercel → **Add New Project** → impor repository GitHub tersebut.
    * Framework preset akan terdeteksi otomatis sebagai **Vite** (`buildCommand: npm run build`, `outputDirectory: dist`, konfigurasi sudah ada di `vercel.json`).
-   * *(Opsional)* Tambahkan Environment Variable `STEAM_API_KEY` di **Settings → Environment Variables** jika ingin langsung sinkronisasi tanpa mengetik API Key di UI setiap kali.
+   * Tambahkan Environment Variable `STEAM_API_KEY` di **Settings → Environment Variables** (nama persis itu, tanpa awalan `VITE_`, centang environment **Production**, lalu **Redeploy**). Wajib bila ingin **sync Steam otomatis** — sync otomatis tidak meminta Anda mengetik API Key.
+   * *(Disarankan)* Tambahkan `ACCESS_KEY` agar orang lain tidak bisa memakai `STEAM_API_KEY` Anda lewat `/api/steam-library`, lalu isi kunci yang sama di **Data → Kunci Akses**.
    * Klik **Deploy**.
 
 ## Cara Mendapatkan Data Platform
@@ -114,6 +116,7 @@ Buka `http://localhost:5173`. Endpoint `/api/steam-library` dan `/api/steam-deta
 * **Steam:**
   1. Buka profil Steam → **Edit Profile → Privacy Settings** → ubah **Game details** ke **Public**.
   2. Dapatkan API Key di [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey) (isi nama domain sembarang seperti `localhost` atau URL Vercel).
+  3. Klik **Sync Steam** sekali dan masukkan SteamID/URL profil. SteamID tersimpan di browser, dan sejak itu **sync otomatis** menarik game baru. Kegagalan sync otomatis tidak mengganggu: galat konfigurasi (`401`/`403`) ditampilkan sekali per sesi, sisanya hanya terlihat di **Data → Sinkronisasi Steam Otomatis**.
 * **Epic Games Store:**
   * **Dari Launcher Windows:** salin isi file JSON berekstensi `.item` di `C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests\` (untuk game terpasang).
   * **Dari Heroic / Legendary Launcher:** ekspor/pilih file `library.json` atau `installed.json`.

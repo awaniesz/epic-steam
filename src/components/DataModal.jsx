@@ -2,6 +2,12 @@ import { useState } from 'react';
 import { parseBackupJson } from '../utils/exportImport.js';
 import { IconClose, IconDownload, IconTrash } from './Icons.jsx';
 
+function formatSyncTime(value) {
+  const t = Date.parse(value);
+  if (!Number.isFinite(t)) return '';
+  return new Date(t).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
 export default function DataModal({
   gamesCount,
   onClose,
@@ -14,6 +20,15 @@ export default function DataModal({
   onSaveAccessKey,
   dismissedEpicCount,
   onRestoreDismissedEpic,
+  autoSteamSync = true,
+  onToggleAutoSteamSync,
+  hasSteamId = false,
+  lastSteamSyncAt = '',
+  isSteamSyncing = false,
+  steamSyncError = '',
+  onSyncSteamNow,
+  dismissedSteamCount = 0,
+  onRestoreDismissedSteam,
 }) {
   const [restoreMode, setRestoreMode] = useState('merge');
   const [keyInput, setKeyInput] = useState(accessKey || '');
@@ -134,6 +149,64 @@ export default function DataModal({
             {dismissedEpicCount > 0 && (
               <p className="helper-text">
                 Game Epic cloud yang Anda hapus tidak dimuat ulang otomatis. Tombol di atas
+                memunculkannya kembali.
+              </p>
+            )}
+          </div>
+
+          <div className="data-section">
+            <h3>Sinkronisasi Steam Otomatis</h3>
+            <p className="helper-text">
+              Game baru yang Anda beli di Steam ditarik otomatis saat aplikasi dibuka, saat tab
+              kembali aktif, dan berkala selama tab terbuka (paling sering sekali per 30 menit).
+              Hanya menambah dan memperbarui waktu bermain, tidak pernah menghapus game, dan game
+              yang sudah Anda hapus tidak dimunculkan lagi.
+            </p>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={autoSteamSync}
+                onChange={(e) => onToggleAutoSteamSync?.(e.target.checked)}
+              />
+              <span>Aktifkan sync Steam otomatis</span>
+            </label>
+            {!hasSteamId ? (
+              <p className="helper-text">
+                Belum aktif bekerja: lakukan satu kali <strong>Sync Steam</strong> manual dari
+                halaman utama agar SteamID tersimpan. Setelah itu sync otomatis memakai{' '}
+                <code>STEAM_API_KEY</code> milik server (tanpa mengetik key lagi).
+              </p>
+            ) : (
+              <p className="helper-text">
+                {lastSteamSyncAt && formatSyncTime(lastSteamSyncAt)
+                  ? `Sync terakhir berhasil: ${formatSyncTime(lastSteamSyncAt)}.`
+                  : 'Belum ada sync yang berhasil.'}
+              </p>
+            )}
+            {steamSyncError && (
+              <div className="alert alert-error">Sync terakhir gagal: {steamSyncError}</div>
+            )}
+            <div className="button-group">
+              <button
+                className="btn btn-steam"
+                onClick={onSyncSteamNow}
+                disabled={!hasSteamId || isSteamSyncing}
+              >
+                {isSteamSyncing ? 'Menyinkronkan...' : 'Sync Steam sekarang'}
+              </button>
+              {dismissedSteamCount > 0 && (
+                <button
+                  className="btn btn-secondary"
+                  onClick={onRestoreDismissedSteam}
+                  disabled={isSteamSyncing}
+                >
+                  Pulihkan {dismissedSteamCount} game Steam yang disembunyikan
+                </button>
+              )}
+            </div>
+            {dismissedSteamCount > 0 && (
+              <p className="helper-text">
+                Game Steam yang Anda hapus tidak ditarik lagi oleh sync otomatis. Tombol di atas
                 memunculkannya kembali.
               </p>
             )}

@@ -1,17 +1,18 @@
 import { useState } from 'react';
-import { withAccessKey } from '../utils/api.js';
+import { fetchSteamLibrary, toIncomingSteamGames } from '../utils/steamSync.js';
 import { IconClose, IconSteam } from './Icons.jsx';
 
 export default function SteamSyncModal({
   onClose,
   onImportGames,
   savedSteamId,
+  savedIncludeFree = true,
   onSaveSteamId,
   accessKey,
 }) {
   const [steamIdOrUrl, setSteamIdOrUrl] = useState(savedSteamId || '');
   const [apiKey, setApiKey] = useState('');
-  const [includeFree, setIncludeFree] = useState(true);
+  const [includeFree, setIncludeFree] = useState(savedIncludeFree !== false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -21,31 +22,16 @@ export default function SteamSyncModal({
     setLoading(true);
 
     try {
-      const response = await fetch('/api/steam-library', {
-        method: 'POST',
-        headers: withAccessKey({ 'Content-Type': 'application/json' }, accessKey),
-        body: JSON.stringify({
-          steamIdOrUrl: steamIdOrUrl.trim(),
-          apiKey: apiKey.trim(),
-          includeFree,
-        }),
+      const data = await fetchSteamLibrary({
+        steamIdOrUrl,
+        apiKey,
+        accessKey,
+        includeFree,
       });
 
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || `Gagal sinkronisasi Steam (HTTP ${response.status}).`);
-      }
+      onSaveSteamId(data.steamId || steamIdOrUrl.trim(), { includeFree });
 
-      onSaveSteamId(data.steamId || steamIdOrUrl.trim());
-
-      const incoming = (data.games || []).map((g) => ({
-        title: g.name,
-        platforms: ['steam'],
-        steam: g,
-        playtimeMinutes: g.playtimeMinutes,
-        lastPlayed: g.lastPlayed,
-        headerImage: g.headerImage,
-      }));
+      const incoming = toIncomingSteamGames(data);
 
       onImportGames(incoming, `Steam (${data.profile?.personaName || data.steamId})`);
       onClose();
