@@ -5,6 +5,7 @@ Dasbor inventaris game PC gabungan untuk **Steam** dan **Epic Games Store**, dib
 ## Fitur Utama
 
 * **Sinkronisasi Steam Web API (`api/steam-library.js`)** — Mendukung input SteamID64 maupun URL profil / custom vanity URL, lengkap dengan opsi menyertakan game gratis.
+* **Library Cloud, sama di semua browser (`api/library.js`)** — Seluruh library (game, status, rating, catatan) beserta pengaturan sinkron disimpan di Vercel Blob. Browser atau perangkat lain yang diisi Kunci Akses yang sama langsung menampilkan library terbaru; perubahan disimpan otomatis. Penggabungan 3 arah memastikan dua browser tidak saling menimpa. Lihat bagian *Library Cloud* di bawah.
 * **Sync Steam Otomatis (`src/utils/steamSync.js`)** — Setelah satu kali sync manual (agar SteamID tersimpan), game baru yang dibeli di Steam ditarik otomatis saat aplikasi dibuka, saat tab kembali aktif, dan berkala selama tab terbuka (paling sering sekali per 30 menit). Memakai `STEAM_API_KEY` milik server, hanya menambah game dan memperbarui waktu bermain (tidak pernah menghapus, status/rating/catatan Anda tetap), dan tidak memunculkan lagi game yang sudah Anda hapus. Bisa dimatikan, atau dijalankan langsung lewat **Data → Sinkronisasi Steam Otomatis**.
 * **Enrichment Metadata Steam Store (`api/steam-details.js`)** — Mengambil genre, tahun rilis, dan gambar header resmi secara bertahap (maks. 12 app per request agar aman terhadap rate-limit).
 * **Parser Epic Games Multi-Format (`src/utils/epicParser.js`)** — Mendeteksi otomatis:
@@ -33,6 +34,24 @@ Library Epic bisa disimpan di **Vercel Blob** dan dimuat otomatis setiap aplikas
 * **Kunci Akses (`ACCESS_KEY`)**: bila di-set di Vercel, `GET /api/epic-library` dan pemakaian `STEAM_API_KEY` milik server hanya melayani permintaan yang membawa header `x-access-key` yang sama. Isi kunci itu di aplikasi lewat menu **Data → Kunci Akses**. Jika `ACCESS_KEY` tidak di-set, kedua endpoint tetap terbuka seperti sebelumnya. Mengetik Steam Web API Key sendiri di modal Sync Steam selalu diperbolehkan.
 * **Menghapus game Epic cloud:** game yang Anda hapus (atau lewat *Kosongkan Library*) tidak dimuat ulang otomatis. Menu **Data** menampilkan tombol untuk memulihkannya.
 
+## Library Cloud (semua browser)
+
+Secara default seluruh data hanya ada di `localStorage` browser. Dengan **Kunci Akses** terisi, aplikasi juga menyimpan library lengkap di Vercel Blob lewat `GET/PUT /api/library`:
+
+1. Di Vercel, isi `ACCESS_KEY` (wajib untuk fitur ini; tanpa itu endpoint menjawab 503 dan sync cloud tidak aktif), pastikan Blob Store terhubung (`BLOB_READ_WRITE_TOKEN`), lalu **Redeploy**.
+2. Di aplikasi: **Data → Kunci Akses** → isi kunci yang sama → **Simpan Kunci**. Library di browser ini langsung diunggah.
+3. Di browser/perangkat lain: buka situs, isi Kunci Akses yang sama. Library dimuat dari cloud; data contoh bawaan tidak ikut dan tidak pernah menimpa cloud.
+
+Perilaku:
+
+* **Kapan sinkron:** saat aplikasi dibuka, saat tab kembali aktif, tiap beberapa menit selama terbuka, dan 2 detik setelah Anda mengubah sesuatu. Status terlihat di menu **Data → Penyimpanan Cloud** dan di footer.
+* **Tidak saling menimpa:** setiap browser mengingat kondisi cloud saat sinkron terakhir, lalu menggabungkan perubahan lokal dan cloud per game. Perubahan di game berbeda sama-sama tersimpan; bila game yang sama diubah di dua tempat, yang lebih baru menang. Game yang diedit tidak ikut terhapus oleh penghapusan di tempat lain (edit mengalahkan hapus).
+* **Penghapusan massal ditahan:** bila gabungan akan menghapus 10 game atau lebih (dan lebih dari separuh library), sinkron berhenti dan menunggu konfirmasi di menu Data. Ini melindungi dari data browser yang hilang atau direset. *Kosongkan Library* dan *Restore (ganti semua)* adalah penghapusan yang disengaja, jadi tidak ditahan di browser tempat Anda melakukannya.
+* **Yang disinkronkan:** semua game serta pengaturan SteamID, pilihan sync Steam, daftar game yang disembunyikan, dan waktu sync Steam terakhir. **Kunci Akses tidak pernah dikirim ke cloud.**
+* **Akses Blob:** default memakai store **Public** (sama seperti library Epic); nama filenya dibuat tak tertebak dari token Blob. Bila store Anda bertipe **Private**, set `BLOB_ACCESS=private`.
+* **Batas:** maksimal 5000 game dan sekitar 4 MB per library.
+* **Offline:** perubahan tetap aman di browser dan dikirim otomatis saat tersambung.
+
 ## Struktur Direktori
 
 ```text
@@ -43,6 +62,7 @@ game-library-hub/
 │   ├── steam-library.js         # Serverless proxy Steam Web API
 │   ├── steam-details.js         # Serverless proxy metadata genre Steam Store
 │   ├── steam-search.js          # Serverless pencarian appid & cover Steam dari judul (game Epic)
+│   ├── library.js               # GET/PUT library lengkap di cloud (wajib ACCESS_KEY)
 │   ├── epic-library.js          # GET library Epic dari Vercel Blob
 │   └── epic-sync.js             # POST tambah game ke library Epic (Vercel Blob)
 ├── public/
