@@ -15,7 +15,7 @@ export function parseQuery(req) {
 /**
  * Membaca body JSON baik yang sudah di-parse oleh Vercel maupun stream mentah Node HTTP.
  */
-export function readJsonBody(req) {
+export function readJsonBody(req, { maxBytes = 1024 * 1024 } = {}) {
   if (req.body && typeof req.body === 'object') {
     return Promise.resolve(req.body);
   }
@@ -28,7 +28,7 @@ export function readJsonBody(req) {
   }
   return new Promise((resolve, reject) => {
     let raw = '';
-    const MAX_BYTES = 1024 * 1024; // 1 MB guard
+    const MAX_BYTES = maxBytes; // default 1 MB
     req.on('data', (chunk) => {
       raw += chunk;
       if (raw.length > MAX_BYTES) {

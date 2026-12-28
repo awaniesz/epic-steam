@@ -1,3 +1,4 @@
+import { hashValue } from './hash.js';
 import { cleanDisplayTitle, extractNumbers, normalizeTitle } from './normalize.js';
 
 export const STATUS_OPTIONS = [
@@ -240,6 +241,15 @@ export function mergeTwoRecords(target, source) {
  * (mis. "Skyrim" dan "Skyrim Special Edition", atau dua versi "Resident Evil 4").
  * Normalisasi judul menyamakan nama-nama itu, tetapi keduanya produk Steam yang dibeli terpisah.
  */
+function withoutTimestamp(record) {
+  const { updatedAt, ...rest } = record; // eslint-disable-line no-unused-vars
+  return rest;
+}
+
+function hasSameContent(a, b) {
+  return hashValue(withoutTimestamp(a)) === hashValue(withoutTimestamp(b));
+}
+
 function isDistinctSteamProduct(a, b) {
   const idA = a.steam?.appid;
   const idB = b.steam?.appid;
@@ -297,7 +307,11 @@ export function mergeIntoLibrary(existingGames, incomingRawList) {
     } else {
       const prev = games[matchIndex];
       const prevCount = prev.platforms.length;
-      const merged = mergeTwoRecords(prev, incoming);
+      const mergedRecord = mergeTwoRecords(prev, incoming);
+      // Gabungan yang isinya sama persis (selain cap waktu) bukan perubahan: pertahankan record lama
+      // agar updatedAt tidak ikut berubah tiap sync. Tanpa ini setiap sync Steam menandai SELURUH
+      // library sebagai "diubah", yang membuat sinkron cloud antar browser saling menimpa.
+      const merged = hasSameContent(prev, mergedRecord) ? prev : mergedRecord;
       games[matchIndex] = merged;
 
       if (merged.platforms.length > prevCount && prevCount > 0) {

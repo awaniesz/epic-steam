@@ -10,6 +10,7 @@ import HeaderBar from './components/HeaderBar.jsx';
 import StatsCards from './components/StatsCards.jsx';
 import SteamSyncModal from './components/SteamSyncModal.jsx';
 import { SAMPLE_LIBRARY } from './data/sampleLibrary.js';
+import useCloudLibrary from './hooks/useCloudLibrary.js';
 import { addDismissedKeys, pickNewCloudItems } from './utils/cloudEpic.js';
 import { fetchCloudEpicLibrary } from './utils/epicParser.js';
 import {
@@ -40,6 +41,15 @@ import {
   saveSettings,
   saveStoredGames,
 } from './utils/storage.js';
+
+const CLOUD_STATE_LABEL = {
+  idle: 'menyiapkan...',
+  syncing: 'menyinkronkan...',
+  blocked: 'menunggu konfirmasi di menu Data.',
+  offline: 'tidak terhubung (akan dicoba lagi).',
+  unavailable: 'belum aktif di server (lihat menu Data).',
+  error: 'bermasalah (lihat menu Data).',
+};
 
 export default function App() {
   const [games, setGames] = useState(() => {
@@ -103,6 +113,20 @@ export default function App() {
   }, [toast]);
 
   const showToast = (text, kind = 'info') => setToast({ text, kind });
+
+  // Library lengkap disimpan juga di cloud agar sama di semua browser. Butuh Kunci Akses.
+  const cloudEnabled = Boolean(accessKey) && settings.cloudLibrary !== false;
+  const cloud = useCloudLibrary({
+    enabled: cloudEnabled,
+    accessKey,
+    gamesRef,
+    settingsRef,
+    games,
+    settings,
+    setGames,
+    setSettings,
+    showToast,
+  });
 
   useEffect(() => {
     // Hentikan proses "lengkapi semua" bila halaman ditutup/di-unmount.
@@ -301,6 +325,7 @@ export default function App() {
 
   const handleRestoreJson = (restoredGames, mode) => {
     if (mode === 'replace') {
+      cloud.allowMassDelete();
       setGames(restoredGames);
       showToast(`Library diganti dengan ${restoredGames.length} game dari backup.`, 'success');
     } else {
@@ -315,9 +340,17 @@ export default function App() {
   };
 
   const handleClearAll = () => {
-    if (!window.confirm('Kosongkan seluruh library di browser ini? Pastikan sudah backup JSON terlebih dahulu.')) {
+    const cloudNote = cloudEnabled
+      ? ' Karena penyimpanan cloud aktif, library di cloud dan di browser lain ikut dikosongkan.'
+      : '';
+    if (
+      !window.confirm(
+        `Kosongkan seluruh library di browser ini?${cloudNote} Pastikan sudah backup JSON terlebih dahulu.`
+      )
+    ) {
       return;
     }
+    cloud.allowMassDelete();
     clearStoredLibrary();
     // Game Epic yang dikosongkan tidak boleh muncul lagi dari cloud; bisa dipulihkan lewat menu Data.
     setSettings((prev) => ({
@@ -407,6 +440,14 @@ export default function App() {
     steamAttemptRef.current = { at: 0, cooldown: STEAM_RETRY_COOLDOWN_MS };
     steamErrorShownRef.current = false;
     showToast(value ? 'Kunci Akses disimpan di browser ini.' : 'Kunci Akses dihapus.', 'success');
+  };
+
+  const handleToggleCloud = (enabled) => {
+    setSettings((prev) => ({ ...prev, cloudLibrary: enabled }));
+    showToast(
+      enabled ? 'Penyimpanan cloud diaktifkan.' : 'Penyimpanan cloud dimatikan di browser ini.',
+      'success'
+    );
   };
 
   const handleRestoreDismissedEpic = () => {
@@ -606,7 +647,17 @@ export default function App() {
       </main>
 
       <footer className="app-footer">
-        <span>Data disimpan lokal di browser (localStorage).</span>
+        <span>
+          {cloud.status.state === 'synced'
+            ? `Data disimpan di browser ini dan disinkronkan ke cloud${
+                cloud.status.syncedAt
+                  ? ` (${new Date(cloud.status.syncedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })})`
+                  : ''
+              }.`
+            : cloudEnabled
+              ? `Data disimpan di browser ini. Cloud: ${CLOUD_STATE_LABEL[cloud.status.state] || '...'}`
+              : 'Data disimpan lokal di browser (localStorage). Isi Kunci Akses di menu Data untuk menyimpan ke cloud.'}
+        </span>
         <span>Gunakan tombol Data untuk backup JSON atau ekspor CSV kapan saja.</span>
       </footer>
 
@@ -682,6 +733,12 @@ export default function App() {
           onSaveAccessKey={handleSaveAccessKey}
           dismissedEpicCount={dismissedEpicCount}
           onRestoreDismissedEpic={handleRestoreDismissedEpic}
+          hasAccessKey={Boolean(accessKey)}
+          cloudEnabled={cloudEnabled}
+          cloudStatus={cloud.status}
+          onToggleCloud={handleToggleCloud}
+          onCloudSyncNow={() => cloud.syncNow({})}
+          onCloudResolve={(choice) => cloud.syncNow({ resolve: choice })}
           autoSteamSync={autoSteamSyncEnabled}
           onToggleAutoSteamSync={handleToggleAutoSteamSync}
           hasSteamId={hasSteamId}

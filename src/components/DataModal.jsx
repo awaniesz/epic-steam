@@ -2,6 +2,26 @@ import { useState } from 'react';
 import { parseBackupJson } from '../utils/exportImport.js';
 import { IconClose, IconDownload, IconTrash } from './Icons.jsx';
 
+function cloudStatusText(status, hasAccessKey, enabled) {
+  if (!hasAccessKey) return 'Belum aktif: isi dan simpan Kunci Akses di bagian di atas.';
+  if (!enabled) return 'Dimatikan di browser ini. Library hanya tersimpan di sini.';
+  switch (status.state) {
+    case 'synced': {
+      const t = status.syncedAt ? formatSyncTime(status.syncedAt) : '';
+      return `Tersinkron${t ? ` (${t})` : ''}.${status.message ? ` ${status.message}` : ''}`;
+    }
+    case 'idle':
+    case 'syncing':
+      return status.message || 'Menyinkronkan...';
+    case 'blocked':
+      return 'Menunggu keputusan Anda (lihat peringatan di bawah).';
+    case 'offline':
+      return 'Tidak bisa terhubung ke cloud. Perubahan tetap aman di browser ini dan dikirim otomatis saat tersambung.';
+    default:
+      return status.message || 'Cloud bermasalah.';
+  }
+}
+
 function formatSyncTime(value) {
   const t = Date.parse(value);
   if (!Number.isFinite(t)) return '';
@@ -20,6 +40,12 @@ export default function DataModal({
   onSaveAccessKey,
   dismissedEpicCount,
   onRestoreDismissedEpic,
+  hasAccessKey = false,
+  cloudEnabled = false,
+  cloudStatus = { state: 'off', message: '', syncedAt: null, guard: null },
+  onToggleCloud,
+  onCloudSyncNow,
+  onCloudResolve,
   autoSteamSync = true,
   onToggleAutoSteamSync,
   hasSteamId = false,
@@ -152,6 +178,53 @@ export default function DataModal({
                 memunculkannya kembali.
               </p>
             )}
+          </div>
+
+          <div className="data-section">
+            <h3>Penyimpanan Cloud (semua browser)</h3>
+            <p className="helper-text">
+              Seluruh library (game, status, rating, catatan) disimpan juga di cloud, sehingga browser
+              atau perangkat lain yang diisi Kunci Akses yang sama langsung menampilkan library
+              terbaru. Perubahan disimpan otomatis. Butuh <code>ACCESS_KEY</code> di Vercel.
+            </p>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={cloudEnabled}
+                disabled={!hasAccessKey}
+                onChange={(e) => onToggleCloud?.(e.target.checked)}
+              />
+              <span>Simpan library ke cloud</span>
+            </label>
+            <p className="helper-text" data-testid="cloud-status">
+              {cloudStatusText(cloudStatus, hasAccessKey, cloudEnabled)}
+            </p>
+            {cloudStatus.state === 'blocked' && cloudStatus.guard && (
+              <div className="alert alert-error">
+                {cloudStatus.guard.kind === 'local'
+                  ? `Sinkron ditahan: ${cloudStatus.guard.count} game akan dihapus dari cloud karena tidak ada di browser ini. Ini bisa terjadi bila data browser ini hilang atau direset.`
+                  : `Sinkron ditahan: ${cloudStatus.guard.count} game sudah dihapus di cloud (dari perangkat lain) dan akan ikut dihapus di browser ini.`}
+                <div className="button-group">
+                  <button className="btn btn-secondary" onClick={() => onCloudResolve?.('keep')}>
+                    Batalkan, pertahankan semua game
+                  </button>
+                  <button className="btn btn-danger" onClick={() => onCloudResolve?.('apply')}>
+                    {cloudStatus.guard.kind === 'local'
+                      ? 'Ya, hapus juga dari cloud'
+                      : 'Ikuti cloud, hapus di sini'}
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="button-group">
+              <button
+                className="btn btn-secondary"
+                onClick={onCloudSyncNow}
+                disabled={!cloudEnabled || cloudStatus.state === 'syncing'}
+              >
+                {cloudStatus.state === 'syncing' ? 'Menyinkronkan...' : 'Sinkronkan sekarang'}
+              </button>
+            </div>
           </div>
 
           <div className="data-section">
