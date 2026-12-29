@@ -1,4 +1,5 @@
-import { BlobPreconditionFailedError, list, put } from '@vercel/blob';
+import { BlobPreconditionFailedError, get, list, put } from '@vercel/blob';
+import { resolveAccess } from './cloud-library-store.js';
 
 export const BLOB_PATH = 'epic-library.json';
 
@@ -20,33 +21,55 @@ export class ConflictError extends Error {
  *            menganggapnya "kosong", karena penulis berikutnya akan menimpa data asli.
  * write() -> menulis dengan ifMatch=etag sehingga tidak menimpa perubahan yang masuk di antaranya.
  *
+ * Akses file mengikuti env BLOB_ACCESS, sama seperti library cloud lengkap:
+ *  - kosong / "public" : store Public. File `epic-library.json` dibaca lewat list + fetch.
+ *  - "private"         : store Private. File dibaca lewat get() memakai token server dan ditulis
+ *                        dengan access "private" (menulis "public" ke store Private akan ditolak Blob).
+ * Nama file SENGAJA tetap `epic-library.json` di kedua mode supaya data lama tidak yatim.
+ *
  * Dependensi bisa disuntik agar mudah diuji tanpa layanan Vercel sungguhan.
  */
 export function createBlobStore({
+  access = resolveAccess(),
   listBlobs = list,
   putBlob = put,
+  getBlob = get,
   fetchImpl = (...args) => fetch(...args),
   isPreconditionError = (err) => err instanceof BlobPreconditionFailedError,
 } = {}) {
+  /** Mengembalikan { text, etag } atau null bila file belum ada. Melempar error bila ada tetapi tak terbaca. */
+  async function readText() {
+    if (access === 'private') {
+      const result = await getBlob(BLOB_PATH, { access: 'private', useCache: false });
+      if (!result) return null;
+      if (result.statusCode !== 200 || !result.stream) {
+        throw new Error(`Gagal membaca library Epic dari Blob (status ${result.statusCode}).`);
+      }
+      return { text: await new Response(result.stream).text(), etag: result.blob?.etag || null };
+    }
+
+    const { blobs } = await listBlobs({ prefix: BLOB_PATH, limit: 10 });
+    const target = blobs.find((b) => b.pathname === BLOB_PATH);
+    if (!target) return null;
+
+    const url = new URL(target.url);
+    url.searchParams.set('t', String(Date.now()));
+
+    const resp = await fetchImpl(url.toString(), { cache: 'no-store' });
+    if (!resp.ok) {
+      throw new Error(`Gagal membaca library Epic dari Blob (HTTP ${resp.status}).`);
+    }
+    return { text: await resp.text(), etag: target.etag || null };
+  }
+
   return {
     async read() {
-      const { blobs } = await listBlobs({ prefix: BLOB_PATH, limit: 10 });
-      const target = blobs.find((b) => b.pathname === BLOB_PATH);
-      if (!target) {
-        return { exists: false, games: [], updatedAt: null, etag: null };
-      }
-
-      const url = new URL(target.url);
-      url.searchParams.set('t', String(Date.now()));
-
-      const resp = await fetchImpl(url.toString(), { cache: 'no-store' });
-      if (!resp.ok) {
-        throw new Error(`Gagal membaca library Epic dari Blob (HTTP ${resp.status}).`);
-      }
+      const raw = await readText();
+      if (!raw) return { exists: false, games: [], updatedAt: null, etag: null };
 
       let data;
       try {
-        data = await resp.json();
+        data = JSON.parse(raw.text);
       } catch {
         throw new Error('File library Epic di Blob rusak (bukan JSON yang valid).');
       }
@@ -58,7 +81,7 @@ export function createBlobStore({
         exists: true,
         games: data.games,
         updatedAt: data.updatedAt || null,
-        etag: target.etag || null,
+        etag: raw.etag,
       };
     },
 
@@ -69,7 +92,7 @@ export function createBlobStore({
           BLOB_PATH,
           JSON.stringify({ updatedAt, total: games.length, games }),
           {
-            access: 'public',
+            access,
             addRandomSuffix: false,
             allowOverwrite: true,
             contentType: 'application/json',
