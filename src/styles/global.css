@@ -353,6 +353,57 @@ code {
   color: var(--text-muted);
 }
 
+.filter-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.cleanup-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cleanup-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.cleanup-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.cleanup-item.is-checked {
+  border-color: var(--warning);
+}
+.cleanup-item input {
+  margin-top: 3px;
+}
+.cleanup-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cleanup-meta {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
 /* Table */
 .table-wrapper {
   background: var(--surface);

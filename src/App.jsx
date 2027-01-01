@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import AddEditGameModal from './components/AddEditGameModal.jsx';
 import DataModal from './components/DataModal.jsx';
 import DuplicatesModal from './components/DuplicatesModal.jsx';
+import EpicCleanupModal from './components/EpicCleanupModal.jsx';
 import EpicImportModal from './components/EpicImportModal.jsx';
 import FilterBar from './components/FilterBar.jsx';
 import GameCardGrid from './components/GameCardGrid.jsx';
@@ -12,6 +13,7 @@ import SteamSyncModal from './components/SteamSyncModal.jsx';
 import { SAMPLE_LIBRARY } from './data/sampleLibrary.js';
 import useCloudLibrary from './hooks/useCloudLibrary.js';
 import { addDismissedKeys, pickNewCloudItems } from './utils/cloudEpic.js';
+import { detachEpicFromGames, hasBothStores } from './utils/epicCleanup.js';
 import { fetchCloudEpicLibrary } from './utils/epicParser.js';
 import {
   findPotentialDuplicates,
@@ -310,6 +312,29 @@ export default function App() {
       return [...without, steamRec, epicRec];
     });
     showToast(`"${game.title}" dipisahkan menjadi dua entri.`);
+  };
+
+  /**
+   * Melepas label Epic dari game terpilih (yang sebenarnya hanya ada di Steam). Judulnya dicatat di
+   * dismissedEpic supaya muat ulang Epic cloud tidak menggabungkannya kembali.
+   */
+  const handleDetachEpic = (ids) => {
+    const { games: next, detached } = detachEpicFromGames(games, ids);
+    if (detached.length === 0) return;
+    if (
+      !window.confirm(
+        `Lepas label Epic dari ${detached.length} game? Game tetap ada di library sebagai game Steam.`
+      )
+    ) {
+      return;
+    }
+    setGames(next);
+    setSettings((prev) => ({
+      ...prev,
+      dismissedEpic: addDismissedKeys(prev.dismissedEpic, detached),
+    }));
+    setActiveModal(null);
+    showToast(`Label Epic dilepas dari ${detached.length} game.`, 'success');
   };
 
   const handleMergePair = (idA, idB) => {
@@ -617,6 +642,7 @@ export default function App() {
           totalCount={games.length}
           onResetFilters={resetFilters}
           missingGenreSteamCount={enrichableGames.length}
+          onOpenEpicCleanup={() => setActiveModal('epic-cleanup')}
         />
 
         {viewMode === 'table' ? (
@@ -711,6 +737,18 @@ export default function App() {
           candidates={duplicateCandidates}
           onMergePair={handleMergePair}
           onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal === 'epic-cleanup' && (
+        <EpicCleanupModal
+          games={filteredAndSorted.filter(hasBothStores)}
+          onClose={() => setActiveModal(null)}
+          onApply={handleDetachEpic}
+          onBackup={() => {
+            exportLibraryToJson(games);
+            showToast('Backup JSON berhasil diunduh.', 'success');
+          }}
         />
       )}
 

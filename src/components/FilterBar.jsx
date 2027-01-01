@@ -20,6 +20,7 @@ export default function FilterBar({
   filteredCount,
   totalCount,
   onResetFilters,
+  onOpenEpicCleanup,
 }) {
   const hasActiveFilter =
     Boolean(search) ||
@@ -126,6 +127,19 @@ export default function FilterBar({
           </button>
         )}
       </div>
+
+      {platformFilter === 'both' && filteredCount > 0 && onOpenEpicCleanup && (
+        <div className="filter-note">
+          <span>Ada game yang sebenarnya hanya ada di Steam?</span>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={onOpenEpicCleanup}
+            data-testid="open-epic-cleanup"
+          >
+            Lepas label Epic...
+          </button>
+        </div>
+      )}
     </section>
   );
 }
