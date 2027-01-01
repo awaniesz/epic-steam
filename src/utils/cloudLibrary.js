@@ -22,6 +22,7 @@ import { normalizeTitle } from './normalize.js';
 export const SYNCED_SETTING_KEYS = [
   'dismissedEpic',
   'dismissedSteam',
+  'notDuplicates',
   'lastSteamId',
   'steamIncludeFree',
   'autoSteamSync',
@@ -67,7 +68,7 @@ export function pickSyncedSettings(settings = {}) {
   const out = {};
   for (const key of SYNCED_SETTING_KEYS) {
     if (settings[key] === undefined || settings[key] === null) continue;
-    if (key === 'dismissedEpic') out[key] = sortedUnique(settings[key].map(String), false);
+    if (key === 'dismissedEpic' || key === 'notDuplicates') out[key] = sortedUnique(settings[key].map(String), false);
     else if (key === 'dismissedSteam') out[key] = sortedUnique(settings[key].map(Number), true);
     else out[key] = settings[key];
   }
@@ -148,6 +149,8 @@ export function mergeSettings({ local = {}, remote = {}, base = null }) {
   const steam = mergeSet(local.dismissedSteam, remote.dismissedSteam, b.dismissedSteam);
   if (epic.length || local.dismissedEpic || remote.dismissedEpic) out.dismissedEpic = epic;
   if (steam.length || local.dismissedSteam || remote.dismissedSteam) out.dismissedSteam = steam;
+  const notDup = mergeSet(local.notDuplicates, remote.notDuplicates, b.notDuplicates);
+  if (notDup.length || local.notDuplicates || remote.notDuplicates) out.notDuplicates = notDup;
 
   for (const key of ['lastSteamId', 'steamIncludeFree', 'autoSteamSync']) {
     const value = mergeScalar(local[key], remote[key], b[key]);

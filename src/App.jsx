@@ -16,6 +16,8 @@ import { addDismissedKeys, pickNewCloudItems } from './utils/cloudEpic.js';
 import { detachEpicFromGames, hasBothStores } from './utils/epicCleanup.js';
 import { fetchCloudEpicLibrary } from './utils/epicParser.js';
 import {
+  duplicatePairKey,
+  filterNotDuplicates,
   findPotentialDuplicates,
   mergeIntoLibrary,
   mergeTwoRecords,
@@ -200,10 +202,16 @@ export default function App() {
     () => games.map((g) => `${g.id}\u0001${g.title}\u0001${g.platforms.join('+')}`).join('\u0002'),
     [games]
   );
-  const duplicateCandidates = useMemo(
+  const rawDuplicateCandidates = useMemo(
     () => findPotentialDuplicates(games, 0.78),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [duplicateSignature]
+  );
+  const notDuplicateKeys = settings.notDuplicates || [];
+  const duplicateCandidates = useMemo(
+    () => filterNotDuplicates(rawDuplicateCandidates, notDuplicateKeys),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rawDuplicateCandidates, notDuplicateKeys.join('\u0001')]
   );
 
   const enrichableGames = useMemo(
@@ -475,6 +483,20 @@ export default function App() {
     );
   };
 
+  const handleNotDuplicate = (cand) => {
+    const key = duplicatePairKey(cand.gameA, cand.gameB);
+    setSettings((prev) => ({
+      ...prev,
+      notDuplicates: [...new Set([...(prev.notDuplicates || []), key])],
+    }));
+    showToast(`"${cand.gameA.title}" dan "${cand.gameB.title}" ditandai bukan duplikat.`, 'success');
+  };
+
+  const handleRestoreNotDuplicates = () => {
+    setSettings((prev) => ({ ...prev, notDuplicates: [] }));
+    showToast('Tanda "bukan duplikat" dihapus; pasangan yang mirip diusulkan lagi.', 'info');
+  };
+
   const handleRestoreDismissedEpic = () => {
     setSettings((prev) => ({ ...prev, dismissedEpic: [] }));
     setCloudSyncTick((t) => t + 1);
@@ -736,6 +758,9 @@ export default function App() {
         <DuplicatesModal
           candidates={duplicateCandidates}
           onMergePair={handleMergePair}
+          onNotDuplicate={handleNotDuplicate}
+          notDuplicateCount={rawDuplicateCandidates.length - duplicateCandidates.length}
+          onRestoreNotDuplicates={handleRestoreNotDuplicates}
           onClose={() => setActiveModal(null)}
         />
       )}
