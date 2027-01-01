@@ -1,6 +1,7 @@
 import { SAMPLE_LIBRARY } from '../data/sampleLibrary.js';
 import { mergeTwoRecords } from './dedup.js';
 import { hashValue } from './hash.js';
+import { normalizeTitle } from './normalize.js';
 
 /**
  * Logika sinkron library lengkap ke cloud (Vercel Blob) tanpa saling menimpa antar browser.
@@ -169,6 +170,30 @@ const time = (g) => {
   return Number.isFinite(t) ? t : 0;
 };
 
+const titleKey = (g) => g?.normalizedKey || normalizeTitle(g?.title || '');
+
+/** Game yang HANYA ada di Epic (tanpa sisi Steam). */
+function isEpicOnly(g) {
+  return (
+    !g?.steam &&
+    Array.isArray(g?.platforms) &&
+    g.platforms.includes('epic') &&
+    !g.platforms.includes('steam')
+  );
+}
+
+/**
+ * Dua game Epic dianggap produk berbeda bila keduanya punya ID Epic dan nilainya tidak sama
+ * (mis. dua edisi yang dibeli terpisah). Tanpa ID di salah satunya, judul yang sama dianggap game yang sama.
+ */
+function isDistinctEpicProduct(a, b) {
+  const ea = a.epic || {};
+  const eb = b.epic || {};
+  if (ea.catalogItemId && eb.catalogItemId && ea.catalogItemId !== eb.catalogItemId) return true;
+  if (ea.appName && eb.appName && ea.appName !== eb.appName) return true;
+  return false;
+}
+
 function sameEntity(a, b) {
   const sa = a.steam?.appid;
   const sb = b.steam?.appid;
@@ -179,7 +204,65 @@ function sameEntity(a, b) {
     if (ea.catalogItemId && ea.catalogItemId === eb.catalogItemId) return true;
     if (ea.appName && ea.appName === eb.appName) return true;
   }
+  // Game Epic dari daftar Epic cloud dibuat dengan id ACAK di setiap browser, jadi dua browser yang
+  // sama-sama memuat daftar itu punya game yang sama dengan id berbeda. Epic-only berjudul sama
+  // dianggap satu game. Hanya Epic-only: pasangan hasil "Pisahkan" (Steam-only + Epic-only) tidak
+  // tergabung lagi, dan produk Steam berbeda yang judulnya mirip tetap terpisah.
+  if (isEpicOnly(a) && isEpicOnly(b)) {
+    const key = titleKey(a);
+    if (key && key === titleKey(b) && !isDistinctEpicProduct(a, b)) return true;
+  }
   return false;
+}
+
+/** Urutan memilih game yang dipertahankan: data pengguna terbanyak, terbaru, lalu id terkecil (deterministik). */
+function keepOrder(a, b) {
+  const score = (g) =>
+    (g.status && g.status !== 'unplayed' ? 1 : 0) +
+    (g.rating !== null && g.rating !== undefined ? 1 : 0) +
+    (String(g.notes || '').trim() ? 1 : 0) +
+    (g.manualPlaytimeMinutes != null ? 1 : 0);
+  return (
+    score(b) - score(a) ||
+    (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) ||
+    String(a.id).localeCompare(String(b.id))
+  );
+}
+
+/**
+ * Merapikan game Epic-only berjudul sama yang SUDAH terlanjur dobel (di cloud maupun lokal).
+ * Pemenang dipilih deterministik sehingga semua browser sampai pada hasil yang sama.
+ * Mengembalikan daftar baru (atau daftar yang sama bila tidak ada yang dobel).
+ */
+export function collapseEpicDuplicates(games, stats = null) {
+  const groups = new Map();
+  for (const g of games) {
+    if (!isEpicOnly(g)) continue;
+    const key = titleKey(g);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(g);
+  }
+
+  const dropped = new Set();
+  const replaced = new Map();
+  for (const members of groups.values()) {
+    if (members.length < 2) continue;
+    const ordered = [...members].sort(keepOrder);
+    let keep = ordered[0];
+    let changed = false;
+    for (const other of ordered.slice(1)) {
+      if (isDistinctEpicProduct(keep, other)) continue;
+      keep = mergeTwoRecords(keep, other);
+      dropped.add(other.id);
+      changed = true;
+      if (stats) stats.collapsed += 1;
+    }
+    if (changed) replaced.set(ordered[0].id, keep);
+  }
+
+  if (dropped.size === 0) return games;
+  return games.filter((g) => !dropped.has(g.id)).map((g) => replaced.get(g.id) || g);
 }
 
 /**
@@ -266,6 +349,9 @@ export function mergeLibraries({ local, remote, base = null }) {
     }
   }
 
+  // Rapikan duplikat Epic-only yang sudah ada (mis. hasil gabungan dua browser sebelum perbaikan ini).
+  const games = collapseEpicDuplicates(out, stats);
+
   const settings = mergeSettings({ local: local.settings, remote: remote.settings, base: base?.settings });
 
   const remoteCount = remote.games.length;
@@ -279,5 +365,5 @@ export function mergeLibraries({ local, remote, base = null }) {
     guard = { kind: 'remote', count: stats.removedByRemote };
   }
 
-  return { games: out, settings, stats, guard };
+  return { games, settings, stats, guard };
 }
