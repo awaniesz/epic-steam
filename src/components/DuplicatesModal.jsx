@@ -1,6 +1,13 @@
 import { IconClose, IconEpic, IconMerge, IconSteam } from './Icons.jsx';
 
-export default function DuplicatesModal({ candidates, onClose, onMergePair }) {
+export default function DuplicatesModal({
+  candidates,
+  onClose,
+  onMergePair,
+  onNotDuplicate,
+  notDuplicateCount = 0,
+  onRestoreNotDuplicates,
+}) {
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="dup-modal-title">
       <div className="modal modal-lg">
@@ -19,6 +26,8 @@ export default function DuplicatesModal({ candidates, onClose, onMergePair }) {
             Deduplikasi judul identik otomatis berjalan saat impor/sync. Daftar di bawah ini adalah
             pasangan game dengan judul sangat mirip (misalnya beda label edisi/remaster) yang bisa
             Anda gabungkan secara manual jika memang satu judul yang sama.
+          Bila ternyata game yang berbeda, pilih
+            <strong> Bukan duplikat</strong>: pasangan itu tidak akan diusulkan lagi.
           </p>
 
           {candidates.length === 0 ? (
@@ -68,6 +77,13 @@ export default function DuplicatesModal({ candidates, onClose, onMergePair }) {
                   <div className="dup-actions">
                     <span className="dup-reason">{cand.reason}</span>
                     <button
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onNotDuplicate(cand)}
+                      data-testid="not-duplicate"
+                    >
+                      Bukan duplikat
+                    </button>
+                    <button
                       className="btn btn-primary btn-sm"
                       onClick={() => onMergePair(cand.gameA.id, cand.gameB.id)}
                     >
@@ -77,6 +93,15 @@ export default function DuplicatesModal({ candidates, onClose, onMergePair }) {
                 </li>
               ))}
             </ul>
+          )}
+
+          {notDuplicateCount > 0 && (
+            <p className="helper-text" data-testid="not-duplicate-note">
+              {notDuplicateCount} pasangan sudah Anda tandai bukan duplikat.{' '}
+              <button className="link-btn" onClick={onRestoreNotDuplicates}>
+                Tampilkan lagi
+              </button>
+            </p>
           )}
 
           <div className="modal-footer">

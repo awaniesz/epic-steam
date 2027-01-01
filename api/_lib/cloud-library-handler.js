@@ -57,6 +57,8 @@ export function sanitizeLibraryData(input) {
   if (dismissedEpic) settings.dismissedEpic = dismissedEpic;
   const dismissedSteam = cleanList(raw.dismissedSteam, 'int');
   if (dismissedSteam) settings.dismissedSteam = dismissedSteam;
+  const notDuplicates = cleanList(raw.notDuplicates, 'string');
+  if (notDuplicates) settings.notDuplicates = notDuplicates;
   if (typeof raw.lastSteamId === 'string' && raw.lastSteamId.length <= 200) settings.lastSteamId = raw.lastSteamId;
   if (typeof raw.steamIncludeFree === 'boolean') settings.steamIncludeFree = raw.steamIncludeFree;
   if (typeof raw.autoSteamSync === 'boolean') settings.autoSteamSync = raw.autoSteamSync;

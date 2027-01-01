@@ -453,6 +453,30 @@ export function findPotentialDuplicates(games, threshold = 0.78) {
 }
 
 /**
+ * Identitas sebuah game untuk menandai pasangan "bukan duplikat": Steam AppID bila ada (tetap walau
+ * judul diedit), selain itu judul ternormalisasi. Tidak memakai id record karena id game Epic berbeda
+ * di tiap browser, sedangkan tanda ini ikut tersinkron ke cloud.
+ */
+function duplicateToken(game) {
+  const appid = game?.steam?.appid;
+  if (appid) return `s${Number(appid)}`;
+  const key = game?.normalizedKey || normalizeTitle(game?.title || '');
+  return `k${String(key).slice(0, 100)}`;
+}
+
+/** Kunci pasangan (tidak peduli urutan A/B) untuk daftar "bukan duplikat". */
+export function duplicatePairKey(gameA, gameB) {
+  return [duplicateToken(gameA), duplicateToken(gameB)].sort().join('|');
+}
+
+/** Membuang kandidat yang sudah ditandai pengguna sebagai bukan duplikat. */
+export function filterNotDuplicates(candidates, notDuplicateKeys = []) {
+  if (!notDuplicateKeys || notDuplicateKeys.length === 0) return candidates;
+  const marked = new Set(notDuplicateKeys);
+  return candidates.filter((c) => !marked.has(duplicatePairKey(c.gameA, c.gameB)));
+}
+
+/**
  * Memisahkan satu record lintas platform menjadi dua record terpisah (Steam & Epic).
  */
 export function splitCrossStoreRecord(game) {
