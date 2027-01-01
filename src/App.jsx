@@ -55,6 +55,11 @@ const CLOUD_STATE_LABEL = {
   error: 'bermasalah (lihat menu Data).',
 };
 
+// Daftar Epic di cloud bisa bertambah kapan saja (skrip sinkron di PC pengguna). Selama tab terbuka,
+// muat ulang saat tab kembali aktif dan tiap beberapa menit, tetapi tidak lebih sering dari jarak minimum.
+const EPIC_CLOUD_REFRESH_MIN_GAP_MS = 60 * 1000;
+const EPIC_CLOUD_REFRESH_CHECK_MS = 5 * 60 * 1000;
+
 export default function App() {
   const [games, setGames] = useState(() => {
     const stored = loadStoredGames();
@@ -95,6 +100,8 @@ export default function App() {
   const steamAttemptRef = useRef({ at: 0, cooldown: STEAM_RETRY_COOLDOWN_MS });
   const steamErrorShownRef = useRef(false);
   const runSteamSyncRef = useRef(null);
+  const epicPullAtRef = useRef(0);
+  const epicAuthToastShownRef = useRef(false);
 
   const accessKey = settings.accessKey || '';
   const dismissedEpicCount = (settings.dismissedEpic || []).length;
@@ -143,6 +150,7 @@ export default function App() {
     let active = true;
 
     async function syncEpicFromCloud() {
+      epicPullAtRef.current = Date.now();
       try {
         const cloudGames = await fetchCloudEpicLibrary(accessKey);
         if (!active || cloudGames.length === 0) return;
@@ -173,10 +181,14 @@ export default function App() {
       } catch (err) {
         if (!active) return;
         if (err?.status === 401) {
-          setToast({
-            text: 'Epic Cloud: Kunci Akses diperlukan atau salah. Isi di menu Data.',
-            kind: 'error',
-          });
+          // Cukup sekali per sesi: muat ulang berkala tidak boleh memunculkan toast yang sama terus-menerus.
+          if (!epicAuthToastShownRef.current) {
+            epicAuthToastShownRef.current = true;
+            setToast({
+              text: 'Epic Cloud: Kunci Akses diperlukan atau salah. Isi di menu Data.',
+              kind: 'error',
+            });
+          }
         } else {
           console.error('Epic cloud sync error:', err);
         }
@@ -189,6 +201,21 @@ export default function App() {
       active = false;
     };
   }, [accessKey, cloudSyncTick]);
+
+  useEffect(() => {
+    // Game Epic baru dari skrip sinkron di PC muncul tanpa harus membuka ulang situs.
+    const maybeRefresh = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (Date.now() - epicPullAtRef.current < EPIC_CLOUD_REFRESH_MIN_GAP_MS) return;
+      setCloudSyncTick((t) => t + 1);
+    };
+    const timer = setInterval(maybeRefresh, EPIC_CLOUD_REFRESH_CHECK_MS);
+    document.addEventListener('visibilitychange', maybeRefresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', maybeRefresh);
+    };
+  }, []);
 
   const allGenres = useMemo(() => {
     const set = new Set();

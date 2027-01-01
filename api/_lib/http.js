@@ -29,6 +29,9 @@ export function readJsonBody(req, { maxBytes = 1024 * 1024 } = {}) {
   return new Promise((resolve, reject) => {
     let raw = '';
     const MAX_BYTES = maxBytes; // default 1 MB
+    // Dekode UTF-8 per aliran: tanpa ini, huruf multibyte (Jepang, Korea, aksen) yang terbelah di batas
+    // potongan data menjadi karakter rusak.
+    if (typeof req.setEncoding === 'function') req.setEncoding('utf8');
     req.on('data', (chunk) => {
       raw += chunk;
       if (raw.length > MAX_BYTES) {

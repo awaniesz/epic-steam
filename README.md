@@ -35,6 +35,44 @@ Library Epic bisa disimpan di **Vercel Blob** dan dimuat otomatis setiap aplikas
 * **Game Steam yang salah tercatat di Epic:** bila daftar Epic Anda ternyata ikut memuat judul game Steam, buka filter **Steam + Epic (Overlap)** lalu klik **Lepas label Epic...**. Centang game yang sebenarnya hanya ada di Steam (tersedia *Pilih semua* dan *Unduh backup dulu*). Game tidak dihapus: status, rating, dan catatan tetap, hanya sisi Epic-nya yang dilepas dan judulnya disembunyikan dari muat ulang Epic cloud supaya tidak tergabung lagi. Tombol **Pulihkan ... game Epic cloud yang disembunyikan** di menu Data membatalkannya. Mengimpor ulang file Epic yang sama lewat **Import Epic** akan menggabungkannya lagi.
 * **Menghapus game Epic cloud:** game yang Anda hapus (atau lewat *Kosongkan Library*) tidak dimuat ulang otomatis. Menu **Data** menampilkan tombol untuk memulihkannya.
 
+## Sinkron Epic Otomatis (PC Windows, lewat Legendary)
+
+Epic tidak punya API resmi untuk membaca library pribadi, jadi sinkronnya berjalan **dari PC Anda**: skrip `scripts/epic-sync.ps1` membaca daftar game lewat [Legendary](https://github.com/legendary-gl/legendary) (CLI pihak ketiga yang sudah login ke akun Epic Anda), lalu mengirim **judul** game ke `POST /api/epic-sync`. Aplikasi menariknya otomatis: saat dibuka, saat tab kembali aktif, dan tiap beberapa menit selama tab terbuka.
+
+Persiapan (sekali saja):
+
+1. **Vercel:** isi `SYNC_SECRET` (bebas, panjang, acak) dan pastikan Blob Store terhubung (`BLOB_READ_WRITE_TOKEN`), lalu **Redeploy**.
+2. **Pasang Legendary:** `pip install legendary-gl` (butuh Python 3.10+ 64-bit) atau unduh `legendary.exe` dari halaman rilisnya dan taruh di folder yang ada di `PATH`.
+3. **Login:** jalankan `legendary auth`, login lewat browser seperti biasa. **Jangan memakai `legendary auth --import`**: itu mengambil sesi Epic Games Launcher dan akan membuat Launcher Anda logout.
+4. **Pasang sinkron otomatis:** buka PowerShell di folder repo ini, lalu
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\epic-sync.ps1 -Setup
+   ```
+   Skrip menanyakan alamat situs dan `SYNC_SECRET` (ketik di jendela itu; tidak ditampilkan). Ia menguji koneksi, menyimpan konfigurasi (rahasia dienkripsi DPAPI Windows, hanya terbaca oleh akun Windows Anda), menjalankan sinkron pertama, lalu memasang tugas di Windows Task Scheduler: tiap hari jam 09:00 dan diulang tiap 6 jam, saat Anda login, serta menyusul bila PC sempat mati. Jadwal baru dipasang setelah sinkron pertama berhasil.
+
+Pemakaian sehari-hari tidak perlu apa-apa. Perintah lain:
+
+| Perintah | Fungsi |
+| --- | --- |
+| `.\scripts\epic-sync.ps1` | Sinkron sekarang (sama seperti yang dijalankan jadwal). |
+| `.\scripts\epic-sync.ps1 -DryRun` | Hanya menampilkan game yang akan dikirim. Tidak mengirim apa pun. |
+| `.\scripts\epic-sync.ps1 -Uninstall` | Menghapus tugas terjadwal, konfigurasi, dan log lokal. Game yang sudah terkirim tetap ada. |
+| `-Legendary <path>` | Lokasi `legendary.exe` bila tidak ada di `PATH`. |
+| `-JsonFile <file>` | Membaca daftar dari file JSON (`legendary list --json` atau ekspor serupa) alih-alih menjalankan Legendary. |
+| `-NoThirdParty` | Jangan sertakan game yang diluncurkan lewat launcher lain (EA, Ubisoft, dll.). Secara bawaan ikut (`--third-party`). |
+| `-At 20:00`, `-EveryHours 3` (`0` = sekali sehari), `-NoTask` | Dengan `-Setup`: ubah jam/ulangan, atau lewati pemasangan jadwal. |
+
+Catatan:
+
+* **Hanya menambah.** Skrip tidak pernah menghapus game di cloud. DLC, soundtrack, demo, dan entri tanpa judul dilewati (daftar yang dilewati ditulis di log, jadi game asli yang kebetulan berjudul mirip bisa Anda lihat).
+* **Hanya jalan saat PC menyala** dan tersambung ke internet. Sinkron berikutnya menyusul sendiri.
+* **Log:** `%LOCALAPPDATA%\epic-steam-sync\epic-sync.log`. Status terakhir juga terlihat di Task Scheduler (tugas `EpicSteamLibrarySync`, "Last Run Result": 0 = berhasil).
+* **Jendela PowerShell sekilas muncul** tiap kali tugas berjalan. Kurangi dengan `-EveryHours 0` saat `-Setup`.
+* **Jumlah bisa beda dengan aplikasi Epic.** Legendary menyembunyikan konten Unreal Engine, dan beberapa entri katalog bukan game.
+* **Login Epic kedaluwarsa** (log menulis "Jalankan: legendary auth"): jalankan `legendary auth` lagi. Jadwal tidak perlu dipasang ulang.
+* **Legendary memakai API Epic yang tidak resmi.** Pakai atas kebijakan Anda sendiri. Ganti `SYNC_SECRET` di Vercel bila Anda menduga rahasianya bocor, lalu jalankan `-Setup` lagi.
+* Jadwal otomatis hanya untuk Windows. Di macOS/Linux, jalankan skrip dengan PowerShell 7 (`pwsh`) dan jadwalkan lewat cron/launchd.
+
 ## Library Cloud (semua browser)
 
 Secara default seluruh data hanya ada di `localStorage` browser. Dengan **Kunci Akses** terisi, aplikasi juga menyimpan library lengkap di Vercel Blob lewat `GET/PUT /api/library`:
@@ -51,7 +89,7 @@ Perilaku:
 * **Penghapusan massal ditahan:** bila gabungan akan menghapus 10 game atau lebih (dan lebih dari separuh library), sinkron berhenti dan menunggu konfirmasi di menu Data. Ini melindungi dari data browser yang hilang atau direset. *Kosongkan Library* dan *Restore (ganti semua)* adalah penghapusan yang disengaja, jadi tidak ditahan di browser tempat Anda melakukannya.
 * **Game Epic tidak dobel:** game Epic (tanpa sisi Steam) berjudul sama dianggap satu game saat dua browser digabung, dan duplikat yang sudah terlanjur ada dirapikan otomatis pada sinkron berikutnya. Status, rating, dan catatan dari salinan mana pun dipertahankan. Dua produk Epic dengan ID berbeda tetap terpisah.
 * **Yang disinkronkan:** semua game serta pengaturan SteamID, pilihan sync Steam, daftar game yang disembunyikan, dan waktu sync Steam terakhir. **Kunci Akses tidak pernah dikirim ke cloud.**
-* **Akses Blob:** default memakai store **Public** (sama seperti library Epic); nama filenya dibuat tak tertebak dari token Blob. Bila store Anda bertipe **Private**, set `BLOB_ACCESS=private`.
+* **Akses Blob:** default memakai store **Public**; nama file library lengkap dibuat tak tertebak dari token Blob. Bila store Anda bertipe **Private**, set `BLOB_ACCESS=private` (berlaku juga untuk library Epic).
 * **Batas:** maksimal 5000 game dan sekitar 4 MB per library.
 * **Offline:** perubahan tetap aman di browser dan dikirim otomatis saat tersambung.
 
@@ -68,6 +106,8 @@ game-library-hub/
 │   ├── library.js               # GET/PUT library lengkap di cloud (wajib ACCESS_KEY)
 │   ├── epic-library.js          # GET library Epic dari Vercel Blob
 │   └── epic-sync.js             # POST tambah game ke library Epic (Vercel Blob)
+├── scripts/
+│   └── epic-sync.ps1            # Sinkron Epic otomatis dari PC Windows (Legendary + Task Scheduler)
 ├── public/
 │   └── favicon.svg
 ├── src/
