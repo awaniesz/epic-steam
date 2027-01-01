@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CloudError, fetchCloudLibrary, pushCloudLibrary } from '../utils/cloudClient.js';
 import {
   buildPayload,
+  collapseEpicDuplicates,
   isSampleOnly,
   loadCloudBase,
   mergeLibraries,
@@ -82,17 +83,21 @@ export default function useCloudLibrary({
             completed = true;
             break;
           }
+          // Game Epic berjudul sama yang sudah terlanjur dobel dirapikan dulu, jangan diunggah apa adanya.
+          const uploadGames = collapseEpicDuplicates(localGames);
           try {
-            await pushCloudLibrary({ accessKey, data: buildPayload(localGames, localSettings), ifMatch: null });
+            await pushCloudLibrary({ accessKey, data: buildPayload(uploadGames, localSettings), ifMatch: null });
           } catch (err) {
             if (err instanceof CloudError && err.code === 'CONFLICT') continue;
             throw err;
           }
           // Cloud sekarang = yang baru diunggah, apa pun yang berubah di layar selama itu.
-          saveCloudBase(localGames, localSettings);
-          lastHashRef.current = payloadHash(localGames, localSettingsObj);
+          saveCloudBase(uploadGames, localSettings);
+          const tidied = uploadGames !== localGames && gamesRef.current === localGames;
+          if (tidied) setGames(uploadGames);
+          lastHashRef.current = payloadHash(tidied ? uploadGames : localGames, localSettingsObj);
           readyRef.current = true;
-          showToast(`Cloud aktif: ${localGames.length} game disimpan di cloud.`, 'success');
+          showToast(`Cloud aktif: ${uploadGames.length} game disimpan di cloud.`, 'success');
           finish('synced', '', { syncedAt: new Date().toISOString() });
           completed = true;
           break;
