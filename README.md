@@ -32,6 +32,7 @@ Library Epic bisa disimpan di **Vercel Blob** dan dimuat otomatis setiap aplikas
 
 * **Keamanan penulisan:** jika file di Blob gagal dibaca atau rusak, `epic-sync` berhenti dan tidak menulis apa pun. Penulisan memakai ETag (`ifMatch`) sehingga tidak menimpa perubahan yang masuk bersamaan.
 * **Kunci Akses (`ACCESS_KEY`)**: bila di-set di Vercel, `GET /api/epic-library` dan pemakaian `STEAM_API_KEY` milik server hanya melayani permintaan yang membawa header `x-access-key` yang sama. Isi kunci itu di aplikasi lewat menu **Data → Kunci Akses**. Jika `ACCESS_KEY` tidak di-set, kedua endpoint tetap terbuka seperti sebelumnya. Mengetik Steam Web API Key sendiri di modal Sync Steam selalu diperbolehkan.
+* **Game Steam yang salah tercatat di Epic:** bila daftar Epic Anda ternyata ikut memuat judul game Steam, buka filter **Steam + Epic (Overlap)** lalu klik **Lepas label Epic...**. Centang game yang sebenarnya hanya ada di Steam (tersedia *Pilih semua* dan *Unduh backup dulu*). Game tidak dihapus: status, rating, dan catatan tetap, hanya sisi Epic-nya yang dilepas dan judulnya disembunyikan dari muat ulang Epic cloud supaya tidak tergabung lagi. Tombol **Pulihkan ... game Epic cloud yang disembunyikan** di menu Data membatalkannya. Mengimpor ulang file Epic yang sama lewat **Import Epic** akan menggabungkannya lagi.
 * **Menghapus game Epic cloud:** game yang Anda hapus (atau lewat *Kosongkan Library*) tidak dimuat ulang otomatis. Menu **Data** menampilkan tombol untuk memulihkannya.
 
 ## Library Cloud (semua browser)
